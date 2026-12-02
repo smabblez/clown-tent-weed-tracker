@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261121.4">
+  <link rel="stylesheet" href="styles.css?v=20261201.1">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -60,6 +60,11 @@
         <div><p class="eyebrow" data-wave-label>NEW WAVE</p><p>No entries recorded yet.</p></div>
       </aside>
       <div class="metric-grid" id="dashboardMetrics"></div>
+      <article class="panel gang-earnings" id="gangEarnings" aria-labelledby="gang-earnings-title">
+        <div class="panel-heading"><div><p class="eyebrow">THIS WAVE</p><h2 id="gang-earnings-title">Gang earnings</h2><p>The gang's share minus all supply costs. Marking a reimbursement paid does not subtract it again.</p></div></div>
+        <div class="metric-grid" id="gangEarningsMetrics"></div>
+        <p class="gang-reimbursement-status" id="gangReimbursementStatus"></p>
+      </article>
       <div class="dashboard-grid">
         <article class="panel inventory-panel">
           <div class="panel-heading"><div><p class="eyebrow">LIVE STOCK</p><h2>Inventory</h2></div><button class="text-button" type="button" data-go="intake">Add stock</button></div>
@@ -123,25 +128,23 @@
     </section>
 
     <section class="view" data-view-panel="sales" aria-labelledby="sales-title" hidden>
-      <div class="page-heading compact"><div><p class="eyebrow">PRODUCT OUT</p><h1 id="sales-title">Record a sale.</h1><p>Choose whose stock sold, the number of boxes, and the actual price.</p></div></div>
+      <div class="page-heading compact"><div><p class="eyebrow">PRODUCT OUT</p><h1 id="sales-title">Record a sale.</h1><p>Choose a strain and how many boxes sold. Oldest stock is used first; grower payouts are tracked automatically.</p></div></div>
       <aside class="stock-notice" data-no-sale-stock hidden><p>There are no sale-ready boxes yet. Log at least 15 trimmings for a grower and strain before recording a sale.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></aside>
       <div class="form-layout sale-layout">
         <form class="panel tracker-form" id="saleForm">
-          <div class="field-grid two">
-            <label><span>Seller</span><select name="seller" data-members required></select></label>
-            <label><span>Whose stock?</span><select name="grower" data-inventory-growers required></select></label>
-          </div>
-          <label><span>Strain from inventory</span><select name="strain" data-inventory-strains required></select><small data-available-stock>Choose a grower to see stock.</small></label>
-          <div class="field-grid two">
-            <label><span>Boxes sold</span><input name="boxes" type="number" inputmode="numeric" min="1" step="1" placeholder="0" required><small>Each box uses 15 trimmings from the selected grower.</small></label>
-            <label><span>Sale price per box</span><input name="price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="3000" required></label>
+          <label><span>Seller</span><select name="seller" data-members required></select></label>
+          <div id="saleLines" class="sale-lines" role="group" aria-label="Stock included in this sale"></div>
+          <div class="sale-line-actions">
+            <button class="button secondary" type="button" data-add-sale-line>Add another strain</button>
+            <p class="sale-boxes-total" data-sale-boxes-total>0 boxes total</p>
           </div>
           <details class="form-details"><summary>Date and sale note <span>optional</span></summary><div class="form-details-fields">
             <label><span>Date and time</span><input name="date" type="datetime-local" required></label>
             <label><span>Sale note <i>optional</i></span><input name="reference" type="text" maxlength="80" placeholder="Buyer or receipt note"></label>
           </div></details>
-          <section class="payout-preview entry-preview" aria-label="Estimated payout split" aria-live="polite"><p class="eyebrow">ESTIMATED SPLIT</p><h2 data-preview-gross>$0</h2><p>Total sale</p><div><span>Grower · 70%</span><strong data-preview-grower>$0</strong></div><div><span>Seller · 15%</span><strong data-preview-seller>$0</strong></div><div><span>Supplies from gang's 15%</span><strong data-preview-supplies>-$0</strong></div><div><span>Gang keeps</span><strong data-preview-gang>$0</strong></div><small>Saving checks the latest stock and supply balance before confirming this split.</small></section>
+          <section class="payout-preview entry-preview" aria-label="Estimated payout split" aria-live="polite"><p class="eyebrow">ESTIMATED SPLIT</p><h2 data-preview-gross>$0</h2><p>Total sale</p><div><span>Growers · 70%</span><strong data-preview-grower>$0</strong></div><div id="saleGrowerPreview" class="sale-grower-preview"></div><div><span>Seller · 15%</span><strong data-preview-seller>$0</strong></div><div><span>Supplies from gang's 15%</span><strong data-preview-supplies>-$0</strong></div><div><span>Gang keeps</span><strong data-preview-gang>$0</strong></div><small>Saving checks all selected stock and the latest supply balance before confirming this split.</small></section>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
+          <div id="saleReceipt" class="sale-receipt" aria-live="polite" hidden></div>
           <button class="button sale full" type="submit">Save sale</button>
         </form>
       </div>
@@ -238,6 +241,6 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="app.js?v=20261121.4"></script>
+  <script src="app.js?v=20261201.1"></script>
 </body>
 </html>
