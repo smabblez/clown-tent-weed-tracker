@@ -19,23 +19,29 @@
   let pendingSale = readPendingSale();
   let restoredPendingSale = false;
   let saleLineSequence = 0;
+  // Repeat-entry choices live only in this open tab, never in shared records.
+  const entryDefaults = { members: {}, growStrain: "", saleStrain: "", salePrices: new Map() };
   const SNAPSHOT_KEY = "ct_snapshot_v1";
   const SNAPSHOT_MAX_AGE = 12 * 60 * 60 * 1000;
   let hasSnapshot = false;
   let snapshotConfirmed = false;
   let lastSyncedAt = 0;
+  let lastResponseCached = false;
+  let lastSyncServerGenerated = false;
   let busyControls = [];
   let busyNoticeTimer;
 
   function clearSnapshot() {
     try { sessionStorage.removeItem(SNAPSHOT_KEY); } catch (_) {}
   }
-  function cacheSnapshot(data) {
-    lastSyncedAt = Date.now();
+  function cacheSnapshot(data, sync) {
+    lastSyncedAt = sync ? Date.parse(sync.generatedAt) : Date.now();
+    lastResponseCached = Boolean(sync && sync.cached);
+    lastSyncServerGenerated = Boolean(sync && sync.serverGenerated !== false);
     hasSnapshot = true;
     snapshotConfirmed = true;
     try {
-      sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ api: config.API_URL, wave: config.WAVE_LABEL || "", savedAt: lastSyncedAt, data: data }));
+      sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ api: config.API_URL, wave: config.WAVE_LABEL || "", savedAt: lastSyncedAt, serverGenerated: lastSyncServerGenerated, data: data }));
     } catch (_) { clearSnapshot(); }
   }
   function restoreSnapshot() {
@@ -43,15 +49,17 @@
     try {
       const saved = JSON.parse(sessionStorage.getItem(SNAPSHOT_KEY) || "null");
       if (!saved || saved.api !== config.API_URL || saved.wave !== (config.WAVE_LABEL || "") ||
-          !Number.isFinite(saved.savedAt) || Date.now() - saved.savedAt < 0 || Date.now() - saved.savedAt > SNAPSHOT_MAX_AGE ||
+          !Number.isFinite(saved.savedAt) || Date.now() - saved.savedAt < -45000 || Date.now() - saved.savedAt > SNAPSHOT_MAX_AGE ||
           !saved.data || !Array.isArray(saved.data.members) || !saved.data.members.every(function (member) { return typeof member === "string"; }) ||
           !["strains", "grows", "supplies", "sales", "weeks", "saleStock", "corrections"].every(function (key) { return Array.isArray(saved.data[key]) && saved.data[key].every(function (row) { return row && typeof row === "object" && !Array.isArray(row); }); })) {
         clearSnapshot(); return false;
       }
       applyData(saved.data);
       lastSyncedAt = saved.savedAt;
+      lastSyncServerGenerated = saved.serverGenerated === true;
       hasSnapshot = true;
       snapshotConfirmed = false;
+      lastResponseCached = false;
       // Returning manager sessions must verify again before using manager controls.
       lockAdmin();
       renderAll();
@@ -63,6 +71,8 @@
       hasSnapshot = false;
       snapshotConfirmed = false;
       lastSyncedAt = 0;
+      lastResponseCached = false;
+      lastSyncServerGenerated = false;
       applyData({});
       return false;
     }
@@ -72,7 +82,9 @@
     notice.hidden = !message;
     notice.dataset.kind = kind || "pending";
     $("[data-sync-message]", notice).textContent = message || "";
-    $("button", notice).hidden = kind !== "error";
+    const refresh = $("button", notice);
+    refresh.hidden = kind !== "error" && kind !== "cached";
+    refresh.textContent = kind === "error" ? "Retry" : "Refresh now";
   }
   function updateSaveAvailability() {
     $$(".tracker-form button[type=submit], [data-action=settle-selected], [data-action=rollover-week]").forEach(function (button) {
@@ -179,6 +191,11 @@
     holder.classList.toggle("error", status === "error");
     $("[data-sync-label]").textContent = label;
   }
+  function unconfirmedSaveError(action) {
+    const error = new Error(action === "addSaleBatch" ? "The save could not be confirmed. Press Save sale again to check this same sale without adding it twice." : "The save could not be confirmed. Refresh and check the ledger before trying again.");
+    error.unconfirmedSave = true;
+    return error;
+  }
   async function request(action, payload) {
     if (!config.API_URL) throw new Error("The Google Sheet backend has not been connected yet.");
     const generation = sessionGeneration;
@@ -198,14 +215,12 @@
       result = await response.json();
     } catch (error) {
       if (action === "bootstrap" || action === "verifyAdmin") throw new Error("The sheet service could not be reached. Please try again.");
-      const uncertain = new Error(action === "addSaleBatch" ? "The save could not be confirmed. Press Save sale again to check this same sale without adding it twice." : "The save could not be confirmed. Refresh and check the ledger before trying again.");
-      uncertain.unconfirmedSave = true;
-      throw uncertain;
+      throw unconfirmedSaveError(action);
     } finally {
       clearTimeout(timeout);
     }
     if (generation !== sessionGeneration) throw new Error("This tracker session has ended.");
-    if (!result.ok) throw new Error(result.error || "The sheet rejected this request.");
+    if (!result.ok) throw result.unconfirmedSave === true ? unconfirmedSaveError(action) : new Error(result.error || "The sheet rejected this request.");
     return result;
   }
   function applyData(data) {
@@ -220,24 +235,50 @@
     state.activeWeek = data.activeWeek || null;
     state.capabilities = data.capabilities || {};
     state.saleStock = data.saleStock || [];
+    pruneEntryDefaults();
   }
-  async function loadData(showNotice) {
-    if (state.busy) return;
+  function canUseCachedBootstrap(showNotice, forceFresh) {
+    return !showNotice && !forceFresh && !state.adminCode && state.pendingView !== "manager" && location.hash !== "#manager" && !pendingSale;
+  }
+  function bootstrapSync(result, allowCached) {
+    // Older deployments always read fresh and do not send freshness metadata.
+    if (result.sync === undefined) return { generatedAt: new Date().toISOString(), cached: false, maxAgeSeconds: 0, serverGenerated: false };
+    const sync = result.sync;
+    if (!sync || typeof sync.cached !== "boolean" || typeof sync.generatedAt !== "string" || !/^\d{4}-\d\d-\d\dT/.test(sync.generatedAt) || !Number.isFinite(Date.parse(sync.generatedAt))) return null;
+    if (sync.cached) {
+      const age = Date.now() - Date.parse(sync.generatedAt);
+      if (!allowCached || sync.maxAgeSeconds !== 30 || age > 45000 || age < -45000) return null;
+      if (lastSyncServerGenerated && Date.parse(sync.generatedAt) < lastSyncedAt) return null;
+    }
+    return Object.assign({}, sync, { serverGenerated: true });
+  }
+  async function loadData(showNotice, forceFresh) {
+    if (state.busy) return false;
     const generation = sessionGeneration;
     beginBusy("refresh", $("[data-access-dialog]").open ? $("#accessForm") : null);
     setSync("loading", "Checking latest...");
     if (hasSnapshot) syncNotice("Showing the last update from " + formatDate(lastSyncedAt) + ". Checking latest stock and payouts...");
     try {
-      const result = await request("bootstrap");
+      const allowCached = canUseCachedBootstrap(showNotice, forceFresh);
+      let result = await request("bootstrap", { allowCached: allowCached });
+      if (generation !== sessionGeneration) return false;
+      let sync = bootstrapSync(result, allowCached && canUseCachedBootstrap(showNotice, forceFresh));
+      if (!sync) {
+        result = await request("bootstrap", { allowCached: false });
+        sync = bootstrapSync(result, false);
+        if (!sync) throw new Error("A fresh sheet update could not be confirmed. Please refresh again.");
+      }
       if (generation !== sessionGeneration) return false;
       applyData(result.data);
-      cacheSnapshot(result.data);
-      setSync("synced", "Up to date");
-      syncNotice("");
+      cacheSnapshot(result.data, sync);
+      setSync("synced", sync.cached ? "Recent sheet data" : "Up to date");
+      if (sync.cached) syncNotice("Updated " + formatDate(lastSyncedAt) + ".", "cached");
+      else syncNotice("");
       renderAll();
       closeAccess();
       if (state.pendingView) showView(state.pendingView);
       if (showNotice) toast("Latest sheet data loaded.");
+      return true;
     } catch (error) {
       if (generation !== sessionGeneration) return false;
       setSync("error", "Sheet connection failed");
@@ -294,11 +335,14 @@
     hasSnapshot = false;
     snapshotConfirmed = false;
     lastSyncedAt = 0;
+    lastResponseCached = false;
+    lastSyncServerGenerated = false;
     syncNotice("");
     sessionStorage.removeItem("ct_access");
     state.accessCode = "";
     state.memberName = "";
     sessionStorage.removeItem("ct_member");
+    clearEntryDefaults();
     // Retain an unconfirmed request ID for a safe retry after signing back in.
     pendingSale = null;
     restoredPendingSale = false;
@@ -831,12 +875,56 @@
     refreshSaleLines();
     renderMemberShortcut();
   }
+  function clearEntryDefaults() {
+    entryDefaults.members = {};
+    entryDefaults.growStrain = "";
+    entryDefaults.saleStrain = "";
+    entryDefaults.salePrices.clear();
+  }
+  function pruneEntryDefaults() {
+    Object.keys(entryDefaults.members).forEach(function (id) {
+      if (!state.members.includes(entryDefaults.members[id])) delete entryDefaults.members[id];
+    });
+    const strains = new Set(state.strains.map(function (strain) { return strain.name; }));
+    const stock = saleStockTotals();
+    if (!strains.has(entryDefaults.growStrain)) entryDefaults.growStrain = "";
+    if (!strains.has(entryDefaults.saleStrain) || !(stock.get(entryDefaults.saleStrain) > 0)) entryDefaults.saleStrain = "";
+    entryDefaults.salePrices.forEach(function (_, strain) {
+      if (!strains.has(strain) || !(stock.get(strain) > 0)) entryDefaults.salePrices.delete(strain);
+    });
+  }
+  function rememberEntryDefaults(form, record) {
+    const memberKey = { growForm: "grower", supplyForm: "buyer", saleForm: "seller" }[form.id];
+    entryDefaults.members[form.id] = record[memberKey];
+    if (form.id === "growForm") entryDefaults.growStrain = record.strain;
+    if (form.id === "saleForm") {
+      entryDefaults.saleStrain = record.lines[0] ? record.lines[0].strain : "";
+      record.lines.forEach(function (line) { entryDefaults.salePrices.set(line.strain, line.unitPrice); });
+    }
+    pruneEntryDefaults();
+  }
+  function chooseHomeMember(name) {
+    state.memberName = state.members.includes(name) ? name : "";
+    if (state.memberName) sessionStorage.setItem("ct_member", state.memberName); else sessionStorage.removeItem("ct_member");
+    ["growForm", "supplyForm", "saleForm"].forEach(function (id) { entryDefaults.members[id] = state.memberName; });
+    renderMemberShortcut();
+  }
+  function repeatSaleLine() {
+    const strain = entryDefaults.saleStrain;
+    return { strain: strain, unitPrice: entryDefaults.salePrices.has(strain) ? entryDefaults.salePrices.get(strain) : "" };
+  }
+  function fillRememberedSalePrice(line) {
+    if (pendingSale) return;
+    const strain = $("[data-line-strain]", line).value;
+    $("[data-line-price]", line).value = entryDefaults.salePrices.has(strain) ? entryDefaults.salePrices.get(strain) : "";
+  }
   function applyMemberDefaults() {
     [["growForm", "grower"], ["supplyForm", "buyer"], ["saleForm", "seller"]].forEach(function (pair) {
       const form = $("#" + pair[0]);
       const select = form.elements[pair[1]];
       if (form.dataset.memberChosen !== "true" && (!select.value || select.value === select.dataset.defaultMember)) {
-        select.value = state.members.includes(state.memberName) ? state.memberName : "";
+        const member = entryDefaults.members[form.id] || state.memberName;
+        select.value = state.members.includes(member) ? member : "";
         select.dataset.defaultMember = select.value;
       }
     });
@@ -858,16 +946,22 @@
     notice.hidden = !message;
     notice.dataset.kind = kind || "success";
   }
-  function resetEntryForm(form) {
+  function resetEntryForm(form, successfulRecord) {
+    if (successfulRecord) rememberEntryDefaults(form, successfulRecord);
     form.reset();
     delete form.dataset.memberChosen;
     delete form.dataset.dateEdited;
     form.date.value = nowInput();
     $$("details", form).forEach(function (details) { details.open = false; });
     applyMemberDefaults();
-    if (form.id === "saleForm") { $("#saleLines").replaceChildren(); addSaleLine(); $("#saleReceipt").hidden = true; updateSalePreview(); }
+    if (form.id === "saleForm") { $("#saleLines").replaceChildren(); addSaleLine(repeatSaleLine()); $("#saleReceipt").hidden = true; updateSalePreview(); }
     if (form.id === "supplyForm") updateSupplyPreview();
-    if (form.id === "growForm") updateGrowPreview();
+    if (form.id === "growForm") {
+      form.strain.value = entryDefaults.growStrain;
+      const strain = state.strains.find(function (row) { return row.name === entryDefaults.growStrain; });
+      form.price.value = strain ? num(strain.price) : 0;
+      updateGrowPreview();
+    }
   }
   function entryTimestamp(form) {
     if (form.dataset.dateEdited !== "true") form.date.value = nowInput();
@@ -919,6 +1013,11 @@
   }
   function showView(name, updateHash) {
     $("[data-more-nav]").open = false;
+    if (name === "manager" && (!snapshotConfirmed || lastResponseCached)) {
+      state.pendingView = "manager";
+      if (!state.busy) return loadData(false, true).catch(function () { return false; });
+      return;
+    }
     if (name === "manager" && !state.adminCode) {
       state.pendingView = "manager";
       openAdmin();
@@ -956,10 +1055,11 @@
       const result = await operation();
       if (generation !== sessionGeneration) return false;
       applyData(result.data);
-      cacheSnapshot(result.data);
+      cacheSnapshot(result.data, bootstrapSync(result, false) || undefined);
       setSync("synced", "Up to date");
       syncNotice("");
       renderAll();
+      if (state.pendingView === "manager") showView("manager");
       toast(successMessage);
       if (feedbackForm) setFormFeedback(feedbackForm, successMessage, "success");
       return true;
@@ -1126,7 +1226,7 @@
     const trimmings = num(data.trimmings);
     if (!Number.isInteger(trimmings) || trimmings < 1) { setFormFeedback(form, "Enter a whole number of trimmings.", "error"); return; }
     const ok = await mutate("addGrow", { record: { timestamp: data.date, grower: data.grower, strain: data.strain, trimmings: trimmings, unitPrice: num(data.price), notes: data.notes } }, "Saved " + quantity(trimmings, "trimming", "trimmings") + " of " + data.strain + " for " + data.grower + ".", form);
-    if (ok) resetEntryForm(form);
+    if (ok) resetEntryForm(form, data);
   });
   $("#supplyForm").addEventListener("submit", async function (event) {
     event.preventDefault();
@@ -1138,7 +1238,7 @@
     if (!Number.isInteger(quantity) || quantity < 1) { setFormFeedback(form, "Enter a whole supply quantity.", "error"); return; }
     if (unitCost < 0) { setFormFeedback(form, "Supply cost cannot be negative.", "error"); return; }
     const ok = await mutate("addSupply", { record: { timestamp: data.date, buyer: data.buyer, item: data.item, quantity: quantity, unitCost: unitCost, notes: data.notes } }, "Saved supplies. " + data.buyer + " is owed " + money.format(quantity * unitCost) + " for this purchase.", form);
-    if (ok) resetEntryForm(form);
+    if (ok) resetEntryForm(form, data);
   });
   $("#saleForm").addEventListener("submit", async function (event) {
     event.preventDefault();
@@ -1179,7 +1279,7 @@
     }, "Saved one sale: " + quantity(boxes, "box", "boxes") + ". Stock and payouts are updated.", form);
     if (ok) {
       clearPendingSale();
-      resetEntryForm(form);
+      resetEntryForm(form, record);
       showSaleReceipt(record, saved.data);
     } else if (generation === sessionGeneration) lockSaleDraft(!!pendingSale);
   });
@@ -1319,8 +1419,7 @@
   });
   $("[data-add-sale-line]").addEventListener("click", function () {
     if ((state.busy && !state.refreshing) || pendingSale || $("#saleLines").children.length >= 100) return;
-    const lines = saleLineValues();
-    addSaleLine({ unitPrice: lines.length ? lines[lines.length - 1].unitPrice : "" }, true);
+    addSaleLine({}, true);
     updateSalePreview();
   });
   $("#saleLines").addEventListener("click", function (event) {
@@ -1332,6 +1431,7 @@
     $("[data-add-sale-line]").focus();
   });
   $("#saleLines").addEventListener("change", function (event) {
+    if (event.target.matches("[data-line-strain]")) fillRememberedSalePrice(event.target.closest(".sale-line"));
     updateSalePreview();
   });
   $("[data-strains]").addEventListener("change", function (event) {
@@ -1341,9 +1441,7 @@
   $("#supplyForm").addEventListener("input", updateSupplyPreview);
   $("#growForm").addEventListener("input", updateGrowPreview);
   $("[data-session-member]").addEventListener("change", function (event) {
-    state.memberName = state.members.includes(event.target.value) ? event.target.value : "";
-    if (state.memberName) sessionStorage.setItem("ct_member", state.memberName); else sessionStorage.removeItem("ct_member");
-    renderMemberShortcut();
+    chooseHomeMember(event.target.value);
   });
   [["growForm", "grower"], ["supplyForm", "buyer"], ["saleForm", "seller"]].forEach(function (pair) {
     const form = $("#" + pair[0]);
