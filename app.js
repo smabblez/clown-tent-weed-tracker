@@ -19,6 +19,107 @@
   let pendingSale = readPendingSale();
   let restoredPendingSale = false;
   let saleLineSequence = 0;
+  const SNAPSHOT_KEY = "ct_snapshot_v1";
+  const SNAPSHOT_MAX_AGE = 12 * 60 * 60 * 1000;
+  let hasSnapshot = false;
+  let snapshotConfirmed = false;
+  let lastSyncedAt = 0;
+  let busyControls = [];
+  let busyNoticeTimer;
+
+  function clearSnapshot() {
+    try { sessionStorage.removeItem(SNAPSHOT_KEY); } catch (_) {}
+  }
+  function cacheSnapshot(data) {
+    lastSyncedAt = Date.now();
+    hasSnapshot = true;
+    snapshotConfirmed = true;
+    try {
+      sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ api: config.API_URL, wave: config.WAVE_LABEL || "", savedAt: lastSyncedAt, data: data }));
+    } catch (_) { clearSnapshot(); }
+  }
+  function restoreSnapshot() {
+    if (!state.accessCode) return false;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(SNAPSHOT_KEY) || "null");
+      if (!saved || saved.api !== config.API_URL || saved.wave !== (config.WAVE_LABEL || "") ||
+          !Number.isFinite(saved.savedAt) || Date.now() - saved.savedAt < 0 || Date.now() - saved.savedAt > SNAPSHOT_MAX_AGE ||
+          !saved.data || !Array.isArray(saved.data.members) || !saved.data.members.every(function (member) { return typeof member === "string"; }) ||
+          !["strains", "grows", "supplies", "sales", "weeks", "saleStock", "corrections"].every(function (key) { return Array.isArray(saved.data[key]) && saved.data[key].every(function (row) { return row && typeof row === "object" && !Array.isArray(row); }); })) {
+        clearSnapshot(); return false;
+      }
+      applyData(saved.data);
+      lastSyncedAt = saved.savedAt;
+      hasSnapshot = true;
+      snapshotConfirmed = false;
+      // Returning manager sessions must verify again before using manager controls.
+      lockAdmin();
+      renderAll();
+      closeAccess();
+      if (location.hash === "#manager") { state.pendingView = "manager"; showView("dashboard", false); }
+      return true;
+    } catch (_) {
+      clearSnapshot();
+      hasSnapshot = false;
+      snapshotConfirmed = false;
+      lastSyncedAt = 0;
+      applyData({});
+      return false;
+    }
+  }
+  function syncNotice(message, kind) {
+    const notice = $("[data-sync-notice]");
+    notice.hidden = !message;
+    notice.dataset.kind = kind || "pending";
+    $("[data-sync-message]", notice).textContent = message || "";
+    $("button", notice).hidden = kind !== "error";
+  }
+  function updateSaveAvailability() {
+    $$(".tracker-form button[type=submit], [data-action=settle-selected], [data-action=rollover-week]").forEach(function (button) {
+      button.disabled = state.busy || !snapshotConfirmed;
+    });
+    if (!state.busy && snapshotConfirmed) updatePayoutSelection();
+  }
+  function beginBusy(kind, form) {
+    state.busy = true;
+    state.refreshing = kind === "refresh";
+    busyControls = [];
+    const remember = function (element, text) {
+      busyControls.push({ element: element, disabled: element.disabled, text: text === undefined ? null : element.textContent });
+      element.disabled = true;
+      if (text !== undefined) element.textContent = text;
+    };
+    $$("button[type=submit]").forEach(function (button) {
+      const ownForm = button.closest("form");
+      remember(button, ownForm === form ? (kind === "refresh" ? "Opening..." : "Saving...") : (kind === "refresh" && ownForm && ownForm.classList.contains("tracker-form") ? "Refreshing..." : undefined));
+    });
+    if (form && kind === "save") $$("input, select, textarea, button[type=button]", form).forEach(function (field) { remember(field); });
+    if (form) form.setAttribute("aria-busy", "true");
+    $$("[data-action=refresh]").forEach(function (button) { button.disabled = true; });
+    updateSaveAvailability();
+    busyNoticeTimer = setTimeout(function () {
+      if (kind === "save" && form) setFormFeedback(form, "Still saving. Wait for confirmation before entering the next one.", "pending");
+      else if (kind === "refresh") {
+        if (hasSnapshot) syncNotice("Still checking the latest stock and payouts. You can browse while it loads.");
+        else $("[data-startup-message]").textContent = "Still connecting. Your entries have not changed.";
+        if ($("[data-access-dialog]").open) $("[data-access-error]").textContent = "Still connecting...";
+      }
+    }, 7000);
+  }
+  function endBusy() {
+    clearTimeout(busyNoticeTimer);
+    busyControls.forEach(function (item) {
+      item.element.disabled = item.disabled;
+      if (item.text !== null) item.element.textContent = item.text;
+    });
+    busyControls = [];
+    $$("form[aria-busy=true]").forEach(function (form) { form.setAttribute("aria-busy", "false"); });
+    state.busy = false;
+    state.refreshing = false;
+    $$("[data-action=refresh]").forEach(function (button) { button.disabled = false; });
+    updateSaveAvailability();
+    if (pendingSale) lockSaleDraft(true);
+  }
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
@@ -123,13 +224,16 @@
   async function loadData(showNotice) {
     if (state.busy) return;
     const generation = sessionGeneration;
-    state.busy = true;
-    setSync("loading", "Syncing shared sheet...");
+    beginBusy("refresh", $("[data-access-dialog]").open ? $("#accessForm") : null);
+    setSync("loading", "Checking latest...");
+    if (hasSnapshot) syncNotice("Showing the last update from " + formatDate(lastSyncedAt) + ". Checking latest stock and payouts...");
     try {
       const result = await request("bootstrap");
       if (generation !== sessionGeneration) return false;
       applyData(result.data);
-      setSync("synced", "Shared sheet synced");
+      cacheSnapshot(result.data);
+      setSync("synced", "Up to date");
+      syncNotice("");
       renderAll();
       closeAccess();
       if (state.pendingView) showView(state.pendingView);
@@ -137,23 +241,27 @@
     } catch (error) {
       if (generation !== sessionGeneration) return false;
       setSync("error", "Sheet connection failed");
+      snapshotConfirmed = false;
       if (/access|code|denied/i.test(error.message)) {
-        sessionStorage.removeItem("ct_access");
-        state.accessCode = "";
-      }
-      openAccess(error.message);
+        lockTracker();
+        openAccess(error.message);
+      } else if (hasSnapshot) {
+        syncNotice("Could not refresh. Showing the last update from " + formatDate(lastSyncedAt) + ". Your draft is still here. Retry before saving.", "error");
+      } else openAccess(error.message);
       throw error;
     } finally {
-      if (generation === sessionGeneration) state.busy = false;
+      if (generation === sessionGeneration) endBusy();
     }
   }
   function openAccess(message) {
+    $("[data-startup]").hidden = true;
     document.body.classList.add("tracker-locked");
     const dialog = $("[data-access-dialog]");
     $("[data-access-error]").textContent = message || "";
     if (!dialog.open) dialog.showModal();
   }
   function closeAccess() {
+    $("[data-startup]").hidden = true;
     const dialog = $("[data-access-dialog]");
     if (dialog.open) dialog.close();
     $("#accessForm").elements.accessCode.value = "";
@@ -181,7 +289,12 @@
   function lockTracker() {
     // Ignore responses from this session, including writes already sent to the server.
     sessionGeneration += 1;
-    state.busy = false;
+    endBusy();
+    clearSnapshot();
+    hasSnapshot = false;
+    snapshotConfirmed = false;
+    lastSyncedAt = 0;
+    syncNotice("");
     sessionStorage.removeItem("ct_access");
     state.accessCode = "";
     state.memberName = "";
@@ -437,7 +550,7 @@
     const all = $$('[data-payout-select]');
     const selectAll = $("[data-select-all-payouts]");
     if (button) {
-      button.disabled = !selected.length || state.busy;
+      button.disabled = !selected.length || state.busy || !snapshotConfirmed;
       button.textContent = selected.length ? "Pay selected - " + money.format(total) : "Pay selected";
     }
     if (status) status.textContent = selected.length ? selected.length + " share" + (selected.length === 1 ? "" : "s") + " selected" : "Select any unpaid shares";
@@ -782,6 +895,7 @@
     updateGrowPreview();
     $$("[data-sheet-link]").forEach(function (link) { link.href = config.SHEET_URL; });
     renderWaveDetails();
+    updateSaveAvailability();
   }
   function renderWaveDetails() {
     $$("[data-wave-label]").forEach(function (element) { element.textContent = config.WAVE_LABEL || "New wave"; });
@@ -822,23 +936,29 @@
     if (form && form.dataset.dateEdited !== "true" && !(form.id === "saleForm" && pendingSale)) form.date.value = nowInput();
     if (updateHash !== false) history.replaceState(null, "", "#" + name);
     if (updateHash !== false) $("#app-main").focus({ preventScroll: true });
-    window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
   async function mutate(action, payload, successMessage, feedbackForm) {
     return mutateWith(function () { return request(action, payload); }, successMessage, feedbackForm);
   }
   async function mutateWith(operation, successMessage, feedbackForm) {
     if (state.busy) return false;
+    if (!snapshotConfirmed) {
+      const message = "Refresh the tracker before saving. Your draft is still here.";
+      if (feedbackForm) setFormFeedback(feedbackForm, message, "error"); else toast(message);
+      return false;
+    }
     const generation = sessionGeneration;
-    state.busy = true;
+    beginBusy("save", feedbackForm);
     if (feedbackForm) setFormFeedback(feedbackForm, "Saving entry...", "pending");
-    $$("button[type=submit]").forEach(function (button) { button.disabled = true; });
     setSync("loading", "Saving to shared sheet...");
     try {
       const result = await operation();
       if (generation !== sessionGeneration) return false;
       applyData(result.data);
-      setSync("synced", "Shared sheet synced");
+      cacheSnapshot(result.data);
+      setSync("synced", "Up to date");
+      syncNotice("");
       renderAll();
       toast(successMessage);
       if (feedbackForm) setFormFeedback(feedbackForm, successMessage, "success");
@@ -846,6 +966,12 @@
     } catch (error) {
       if (generation !== sessionGeneration) return false;
       setSync("error", error.unconfirmedSave ? "Refresh to check save" : "Save failed");
+      if (error.unconfirmedSave) clearSnapshot();
+      if (/access code denied/i.test(error.message)) {
+        lockTracker();
+        openAccess(error.message);
+        return false;
+      }
       if (/manager|admin/i.test(error.message)) {
         lockAdmin();
         state.pendingView = "manager";
@@ -856,8 +982,7 @@
       return false;
     } finally {
       if (generation === sessionGeneration) {
-        state.busy = false;
-        $$("button[type=submit]").forEach(function (button) { button.disabled = false; });
+        endBusy();
       }
     }
   }
@@ -963,6 +1088,7 @@
     if (state.busy) return;
     const code = String(new FormData(event.currentTarget).get("accessCode") || "").trim();
     if (!code) return;
+    if (code !== state.accessCode) clearSnapshot();
     state.accessCode = code;
     sessionStorage.setItem("ct_access", code);
     try { await loadData(); } catch (_) {}
@@ -1018,6 +1144,7 @@
     event.preventDefault();
     if (state.busy) return;
     const form = event.currentTarget;
+    if (!snapshotConfirmed) { setFormFeedback(form, "Refresh the tracker before saving. Your draft is still here.", "error"); return; }
     if (!state.capabilities.saleBatch) { setFormFeedback(form, "The sale update is not connected yet. Refresh the tracker and try again.", "error"); return; }
     if (!pendingSale) {
       const lines = saleLineValues();
@@ -1048,7 +1175,7 @@
     const boxes = record.lines.reduce(function (sum, line) { return sum + line.boxes; }, 0);
     const ok = await mutateWith(async function () {
       try { saved = await request("addSaleBatch", { record: record }); return saved; }
-      catch (error) { if (!error.unconfirmedSave && generation === sessionGeneration) clearPendingSale(); throw error; }
+      catch (error) { if (!error.unconfirmedSave && !/access code denied/i.test(error.message) && generation === sessionGeneration) clearPendingSale(); throw error; }
     }, "Saved one sale: " + quantity(boxes, "box", "boxes") + ". Stock and payouts are updated.", form);
     if (ok) {
       clearPendingSale();
@@ -1191,14 +1318,14 @@
     if (exportElement) exportData(exportElement.dataset.export);
   });
   $("[data-add-sale-line]").addEventListener("click", function () {
-    if (state.busy || pendingSale || $("#saleLines").children.length >= 100) return;
+    if ((state.busy && !state.refreshing) || pendingSale || $("#saleLines").children.length >= 100) return;
     const lines = saleLineValues();
     addSaleLine({ unitPrice: lines.length ? lines[lines.length - 1].unitPrice : "" }, true);
     updateSalePreview();
   });
   $("#saleLines").addEventListener("click", function (event) {
     const button = event.target.closest("[data-remove-sale-line]");
-    if (!button || state.busy || pendingSale || $("#saleLines").children.length < 2) return;
+    if (!button || (state.busy && !state.refreshing) || pendingSale || $("#saleLines").children.length < 2) return;
     button.closest(".sale-line").remove();
     updateSaleLineLabels();
     updateSalePreview();
@@ -1238,6 +1365,9 @@
   $("#ledgerType").addEventListener("change", renderLedger);
   $("#ledgerWeek").addEventListener("change", renderLedger);
   $("[data-access-dialog]").addEventListener("cancel", function (event) { event.preventDefault(); });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && state.accessCode && hasSnapshot && !state.busy && Date.now() - lastSyncedAt > 60000) loadData().catch(function () {});
+  });
 
   addSaleLine();
   renderWaveDetails();
@@ -1250,6 +1380,9 @@
     state.pendingView = "manager";
     showView("dashboard", false);
   } else showView(requestedView, false);
-  if (state.accessCode) loadData().catch(function () {});
+  if (state.accessCode) {
+    restoreSnapshot();
+    loadData().catch(function () {});
+  }
   else openAccess(config.API_URL ? "" : "The sheet connection is being finished. The interface is ready.");
 })();

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261201.1">
+  <link rel="stylesheet" href="styles.css?v=20261202.1">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -37,7 +37,16 @@
     </details>
   </nav>
 
+  <section class="startup-card panel" data-startup role="status" aria-live="polite">
+    <span class="loading-ring" aria-hidden="true"></span>
+    <h1>Opening tracker...</h1>
+    <p data-startup-message>Loading stock and payouts.</p>
+  </section>
   <main id="app-main" tabindex="-1">
+    <aside class="sync-notice" data-sync-notice role="status" hidden>
+      <p data-sync-message></p>
+      <button class="button secondary" type="button" data-action="refresh">Retry refresh</button>
+    </aside>
     <aside class="week-bar" aria-label="Active tracking week">
       <div><p><small>CURRENT TRACKING WEEK</small><strong data-active-week>Loading current week...</strong></p></div>
       <p data-week-summary>Stock and balances carry between weeks within this wave.</p>
@@ -241,6 +250,6 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="app.js?v=20261201.1"></script>
+  <script src="app.js?v=20261202.1"></script>
 </body>
 </html>
