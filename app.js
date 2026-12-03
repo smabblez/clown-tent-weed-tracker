@@ -3,7 +3,8 @@
 
   const config = window.TRACKER_CONFIG || {};
   const TRIMMINGS_PER_BOX = 15;
-  const MEMBER_BOX_PRICE = 2000;
+  const OWN_BOX_PRICE = 2000;
+  const MEMBER_BOX_PRICE = 3000;
   const PAYOUT_RATES = Object.freeze({ grower: 0.70, gang: 0.15, seller: 0.15 });
   const MAX_MONEY_CENTS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
   const state = { members: [], strains: [], grows: [], supplies: [], sales: [], corrections: [], weeks: [], activeWeek: null, accessCode: sessionStorage.getItem("ct_access") || "", adminCode: sessionStorage.getItem("ct_admin") || "", memberName: sessionStorage.getItem("ct_member") || "", pendingView: "", busy: false };
@@ -195,7 +196,7 @@
     $("[data-sync-label]").textContent = label;
   }
   function unconfirmedSaveError(action) {
-    const error = new Error(action === "addSaleBatch" ? "The save could not be confirmed. Press Save sale again to check this same sale without adding it twice." : "The save could not be confirmed. Refresh and check the ledger before trying again.");
+    const error = new Error(action === "addSaleBatch" ? "The save could not be confirmed. Choose Check previous save to confirm the existing entry." : "The save could not be confirmed. Refresh and check the ledger before trying again.");
     error.unconfirmedSave = true;
     return error;
   }
@@ -516,7 +517,7 @@
       ? esc(row.grower) + " logged " + quantity(amount, "trimming", "trimmings") + " of " + esc(row.strain)
       : supply
         ? esc(row.buyer) + " bought " + quantity(amount, "item", "items") + " of " + esc(row.item)
-        : esc(row.seller) + (row.memberPurchase === true ? " bought " : row.mixedPurchase ? " · sale / member purchase: " : " sold ") + quantity(amount, "box", "boxes") + " of " + esc(row.strain);
+        : esc(row.seller) + (isOwnSale(row) ? " kept " : row.memberPurchase === true ? " bought " : row.mixedPurchase ? " · sale / member purchase: " : " sold ") + quantity(amount, "box", "boxes") + " of " + esc(row.strain);
     const badge = grow ? "+" : supply ? "-" : "$";
     const value = grow ? "+" + number.format(amount) : supply ? "-" + money.format(row.total) : money.format(row.gross);
     return '<div class="activity ' + row.type + '"><span class="activity-badge">' + badge + "</span><div><strong>" + text + "</strong><small>" + esc(formatDate(row.timestamp)) + "</small></div><b>" + value + "</b></div>";
@@ -567,7 +568,7 @@
     ) : empty("No supply purchases yet.");
     updateSupplyPreview();
   }
-  function saleKind(sale) { return sale.mixedPurchase ? "Sale / member purchase" : sale.memberPurchase === true ? "Member purchase" : "Sale"; }
+  function saleKind(sale) { if (isOwnSale(sale)) return "Kept own grow"; return sale.mixedPurchase ? "Sale / member purchase" : sale.memberPurchase === true ? "Member purchase" : "Sale"; }
   function hasUnpaidShare(sale, role) { return num(sale[role + "Payout"]) > 0 && !sale[role + "PaidAt"]; }
   function queueActions(sale) {
     if (!state.adminCode) return "";
@@ -697,7 +698,7 @@
     const isGrow = type === "grow";
     const label = isGrow
       ? esc(row.grower) + " - " + esc(row.strain)
-      : esc(row.seller) + (row.memberPurchase === true ? " bought " : " sold ") + quantity(row.boxes, "box", "boxes");
+      : esc(row.seller) + (isOwnSale(row) ? " kept " : row.memberPurchase === true ? " bought " : " sold ") + quantity(row.boxes, "box", "boxes");
     const detail = isGrow
       ? quantity(growTrimmings(row), "trimming", "trimmings") + " - " + formatDate(row.timestamp)
       : esc(row.strain) + " - " + money.format(row.gross) + " - " + formatDate(row.timestamp);
@@ -771,6 +772,7 @@
       setRecordSelectValue(form.saleStrain, record.strain);
       form.saleBoxes.value = num(record.boxes);
       form.salePrice.value = num(record.unitPrice);
+      form.salePrice.dataset.memberPrice = record.memberPurchase ? num(record.unitPrice) : MEMBER_BOX_PRICE;
       form.saleReference.value = record.reference || "";
       form.saleMemberPurchase.checked = record.memberPurchase === true;
       form.salePrice.readOnly = false;
@@ -804,15 +806,28 @@
       return { strain: $("[data-line-strain]", line).value, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
     });
   }
+  function ownGrowActive() {
+    return pendingSale ? pendingSale.ownGrow === true : $("#saleForm").elements.entryKind.value === "own";
+  }
+  function stockForEntry() {
+    const stock = state.saleStock || [];
+    const buyer = $("#saleForm").seller.value;
+    if (ownGrowActive()) return stock.filter(lot => lot.grower === buyer);
+    if (memberPurchaseActive()) return buyer ? stock.filter(lot => lot.grower !== buyer) : [];
+    return stock;
+  }
   function memberPurchaseActive() {
-    return pendingSale ? pendingSale.memberPurchase === true : $("#saleForm").memberPurchase.checked;
+    return pendingSale ? pendingSale.memberPurchase === true : $("#saleForm").elements.entryKind.value === "member";
   }
   function setLinePurchaseMode(line, memberPurchase) {
+    $("[data-box-label]", line).textContent = memberPurchase ? "Boxes taken" : "Boxes sold";
+    $("[data-price-label]", line).textContent = memberPurchase ? "Member price per box" : "Sale price per box";
     const price = $("[data-line-price]", line);
+    price.closest("label").hidden = memberPurchase;
     const strain = $("[data-line-strain]", line).value;
     if (memberPurchase) {
       if (!price.readOnly) { price.dataset.normalPrice = price.value; price.dataset.normalStrain = strain; }
-      price.value = MEMBER_BOX_PRICE;
+      price.value = ownGrowActive() ? OWN_BOX_PRICE : MEMBER_BOX_PRICE;
       price.readOnly = true;
     } else if (price.readOnly) {
       price.value = price.dataset.normalStrain === strain ? price.dataset.normalPrice : entryDefaults.salePrices.has(strain) ? entryDefaults.salePrices.get(strain) : "";
@@ -824,19 +839,31 @@
   function updateSalePurchaseMode() {
     const form = $("#saleForm");
     const active = memberPurchaseActive();
-    form.memberPurchase.checked = active;
-    form.memberPurchase.disabled = !state.capabilities || !state.capabilities.memberPurchase || !!pendingSale || (state.busy && !state.refreshing);
-    $("[data-sale-person-label]").textContent = active ? "Buyer" : "Seller";
-    $$(".sale-line", $("#saleLines")).forEach(function (line) { setLinePurchaseMode(line, active); });
+    const own = ownGrowActive();
+    form.elements.entryKind.value = own ? "own" : active ? "member" : "customer";
+    form.elements.entryKind.disabled = !!pendingSale || (state.busy && !state.refreshing);
+    const memberOption = form.elements.entryKind.querySelector('[value="member"]');
+    memberOption.disabled = state.capabilities?.memberBoxPrice !== MEMBER_BOX_PRICE;
+    memberOption.textContent = memberOption.disabled ? "Buy another member’s box · pricing update pending" : "Buy another member’s box";
+    $("#sales-title").textContent = "Buy / sell boxes";
+    $("[data-sale-help]").textContent = own ? "Only this grower’s boxes are available. Pay $2,000 per box and get $1,700 back in payouts."
+      : active ? "Pay $3,000 per box from another grower. The box is yours, including any personal resale profit."
+      : "Selling gang stock? Log the actual customer price. Aim for $3,500–$4,000+ per box.";
+    $("[data-sale-person-label]").textContent = own ? "Who grew and kept the boxes?" : active ? "Who bought the boxes?" : "Who sold the boxes?";
+    form.dataset.previousKind = form.elements.entryKind.value;
+    $("[data-add-sale-line]").hidden = own;
+    $("[data-dismiss-own]").hidden = !pendingSale?.ownGrow || !pendingSale.checkedMissing;
+    if (!state.busy) form.querySelector('[type="submit"]').textContent = pendingSale ? "Check previous save" : own ? "Save kept boxes" : active ? "Save purchase" : "Save sale";
+    $$(".sale-line", $("#saleLines")).forEach(function (line) { setLinePurchaseMode(line, active || own); });
   }
   function updateCorrectionPurchaseMode() {
     const form = $("#correctionForm");
     const active = form.saleMemberPurchase.checked;
-    form.saleMemberPurchase.disabled = !state.capabilities || !state.capabilities.memberPurchase;
+    form.saleMemberPurchase.disabled = !state.capabilities?.memberPurchase || (!active && state.capabilities.memberBoxPrice !== MEMBER_BOX_PRICE);
     $("[data-correction-person-label]").textContent = active ? "Buyer" : "Seller";
     if (active) {
       if (form.salePrice.dataset.normalPrice === undefined) form.salePrice.dataset.normalPrice = form.salePrice.value;
-      form.salePrice.value = MEMBER_BOX_PRICE;
+      form.salePrice.value = form.salePrice.dataset.memberPrice;
     } else if (form.salePrice.readOnly) {
       form.salePrice.value = form.salePrice.dataset.normalPrice || "";
       delete form.salePrice.dataset.normalPrice;
@@ -848,6 +875,7 @@
     rows.forEach(function (row, index) {
       $("legend", row).textContent = "Strain " + (index + 1);
       const remove = $("[data-remove-sale-line]", row);
+      remove.hidden = rows.length === 1;
       remove.disabled = rows.length === 1 || !!pendingSale;
       remove.setAttribute("aria-label", "Remove strain " + (index + 1));
     });
@@ -860,25 +888,25 @@
     line.className = "sale-line";
     line.innerHTML = '<legend>Strain</legend><div class="sale-line-heading"><button class="text-button" type="button" data-remove-sale-line>Remove</button></div>' +
       '<label><span>Strain</span><select name="strain' + key + '" data-line-strain required></select></label>' +
-      '<p class="entry-hint" data-line-available></p><div class="field-grid two"><label><span>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>' +
-      '<label><span>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" placeholder="3000" required></label></div>';
+      '<p class="entry-hint" data-line-available></p><div class="field-grid two"><label><span data-box-label>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>' +
+      '<label><span data-price-label>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" placeholder="3000" required></label></div>';
     $("#saleLines").appendChild(line);
     $("[data-line-boxes]", line).value = value.boxes == null ? "" : value.boxes;
     $("[data-line-price]", line).value = value.unitPrice == null ? "" : value.unitPrice;
     refreshSaleLine(line, value.strain || "");
-    setLinePurchaseMode(line, memberPurchaseActive());
+    setLinePurchaseMode(line, memberPurchaseActive() || ownGrowActive());
     updateSaleLineLabels();
     if (focus) $("[data-line-strain]", line).focus();
   }
-  function saleStockTotals() {
+  function saleStockTotals(stock = state.saleStock || []) {
     const strains = new Map();
-    (state.saleStock || []).forEach(function (lot) { strains.set(lot.strain, (strains.get(lot.strain) || 0) + num(lot.boxes)); });
+    stock.forEach(function (lot) { strains.set(lot.strain, (strains.get(lot.strain) || 0) + num(lot.boxes)); });
     return strains;
   }
   function refreshSaleLine(line, selectedStrain) {
     const select = $("[data-line-strain]", line);
     const strain = selectedStrain === undefined ? select.value : selectedStrain;
-    const stock = saleStockTotals();
+    const stock = saleStockTotals(stockForEntry());
     select.innerHTML = '<option value="">Choose a strain</option>' + Array.from(stock).sort(function (a, b) { return a[0].localeCompare(b[0]); }).map(function (entry) { return '<option value="' + esc(entry[0]) + '">' + esc(entry[0]) + ' — ' + quantity(entry[1], "box", "boxes") + '</option>'; }).join("");
     if (strain && !stock.has(strain)) select.add(new Option(strain + " — no stock left", strain));
     select.value = strain;
@@ -896,23 +924,23 @@
       form.seller.value = pendingSale.seller;
       form.date.value = pendingSale.timestamp;
       form.reference.value = pendingSale.reference;
-      form.memberPurchase.checked = pendingSale.memberPurchase === true;
+      form.elements.entryKind.value = pendingSale.ownGrow ? "own" : pendingSale.memberPurchase === true ? "member" : "customer";
       form.dataset.dateEdited = "true";
       form.dataset.memberChosen = "true";
       restoredPendingSale = true;
-      setFormFeedback(form, "A previous save is unconfirmed. Press Save sale to check the same sale without adding it twice.", "error");
+      setFormFeedback(form, "A previous save is unconfirmed. Choose Check previous save to confirm this entry.", "error");
     }
     lockSaleDraft(!!pendingSale);
     updateSalePurchaseMode();
   }
   function updateSaleStockHints() {
     const lines = saleLineValues();
-    const stock = saleStockTotals();
+    const stock = saleStockTotals(stockForEntry());
     $$(".sale-line", $("#saleLines")).forEach(function (element, index) {
       const line = lines[index];
       const available = stock.get(line.strain) || 0;
-      const selected = lines.filter(function (row) { return row.strain === line.strain; }).reduce(function (sum, row) { return sum + num(row.boxes); }, 0);
-      $("[data-line-available]", element).textContent = line.strain ? quantity(available, "box", "boxes") + " in stock · " + quantity(selected, "box", "boxes") + " in this sale" : "Choose a strain to see available boxes.";
+      $("[data-line-available]", element).textContent = line.strain ? quantity(available, "box", "boxes") + " available" :
+        ownGrowActive() && $("#saleForm").seller.value && !stock.size ? "This grower has no full boxes available." : "Choose a strain to see available boxes.";
     });
   }
   function renderSelects() {
@@ -950,7 +978,7 @@
     });
   }
   function rememberEntryDefaults(form, record) {
-    if (form.id === "saleForm" && record.memberPurchase === true) return;
+    if (form.id === "saleForm" && (record.memberPurchase || record.ownGrow)) return;
     const memberKey = { growForm: "grower", supplyForm: "buyer", saleForm: "seller" }[form.id];
     entryDefaults.members[form.id] = record[memberKey];
     if (form.id === "growForm") entryDefaults.growStrain = record.strain;
@@ -975,10 +1003,10 @@
     const strain = $("[data-line-strain]", line).value;
     const price = $("[data-line-price]", line);
     const normalPrice = entryDefaults.salePrices.has(strain) ? entryDefaults.salePrices.get(strain) : "";
-    if (memberPurchaseActive()) {
+    if (memberPurchaseActive() || ownGrowActive()) {
       price.dataset.normalPrice = normalPrice;
       price.dataset.normalStrain = strain;
-      price.value = MEMBER_BOX_PRICE;
+      price.value = ownGrowActive() ? OWN_BOX_PRICE : MEMBER_BOX_PRICE;
     } else price.value = normalPrice;
   }
   function applyMemberDefaults() {
@@ -1014,12 +1042,17 @@
     form.reset();
     delete form.dataset.memberChosen;
     delete form.dataset.dateEdited;
+    delete form.dataset.draftEdited;
     form.date.value = nowInput();
     $$("details", form).forEach(function (details) { details.open = false; });
     applyMemberDefaults();
     if (form.id === "saleForm") { $("#saleLines").replaceChildren(); addSaleLine(repeatSaleLine()); updateSalePurchaseMode(); $("#saleReceipt").hidden = true; updateSalePreview(); }
     if (form.id === "supplyForm") updateSupplyPreview();
     if (form.id === "growForm") {
+      const shortcut = $("[data-after-grow]");
+      shortcut.hidden = !successfulRecord || !(state.saleStock || []).some(lot => lot.grower === successfulRecord.grower && lot.strain === successfulRecord.strain && lot.boxes > 0);
+      shortcut.dataset.grower = successfulRecord?.grower || "";
+      shortcut.dataset.strain = successfulRecord?.strain || "";
       form.strain.value = entryDefaults.growStrain;
       const strain = state.strains.find(function (row) { return row.name === entryDefaults.growStrain; });
       form.price.value = strain ? num(strain.price) : 0;
@@ -1184,8 +1217,16 @@
   function updateSalePreview() {
     const lines = saleLineValues();
     const memberPurchase = memberPurchaseActive();
-    const preview = previewSaleAllocation(lines, state.saleStock || [], supplySummary().outstanding, memberPurchase);
-    $("[data-preview-sale-label]").textContent = memberPurchase ? "Member purchase" : "Total sale";
+    const own = ownGrowActive();
+    const preview = previewSaleAllocation(lines, stockForEntry(), supplySummary().outstanding, memberPurchase);
+    $("[data-preview-sale-label]").textContent = "Send to Clown of Chaos";
+    const buyer = $("#saleForm").seller.value;
+    const share = preview?.growers.get(buyer) || 0;
+    const buyerShare = $("[data-buyer-share]");
+    buyerShare.hidden = !(memberPurchase || own) || !buyer || !preview?.totals.gross;
+    buyerShare.textContent = own && preview ? buyer + " gets " + money.format((share + preview.totals.seller) / 100) + " back (85%). Your cost after payout is " + money.format((preview.totals.gross - share - preview.totals.seller) / 100) + "." : share
+      ? buyer + " earns " + money.format(share / 100) + " back as a separate grower payout."
+      : "This box is yours. Any personal resale is yours to keep.";
     $("[data-preview-seller-label]").textContent = memberPurchase ? "Seller · no commission" : "Seller · 15%";
     $("[data-preview-supplies-label]").textContent = "Supplies from gang's " + (memberPurchase ? "30%" : "15%");
     const boxes = lines.reduce(function (sum, line) { return sum + num(line.boxes); }, 0);
@@ -1196,8 +1237,14 @@
     $("#saleGrowerPreview").innerHTML = preview ? Array.from(preview.growers).map(function (entry) { return '<p><span>' + esc(entry[0]) + '</span><strong>' + money.format(entry[1] / 100) + '</strong></p>'; }).join("") : "";
     updateSaleStockHints();
   }
+  function ownReference(record) {
+    return "Kept#" + record.requestId.replace(/-/g, "") + (record.reference ? " " + record.reference : "");
+  }
+  function isOwnSale(sale) {
+    return !sale.memberPurchase && Number(sale.unitPrice) === OWN_BOX_PRICE && sale.grower === sale.seller && /^Kept#[0-9a-f]{32}( |$)/i.test(sale.reference || "");
+  }
   function showSaleReceipt(record, result) {
-    const rows = state.sales.filter(function (row) { return row.requestId === record.requestId; });
+    const rows = state.sales.filter(row => record.ownGrow ? row.reference === ownReference(record) : row.requestId === record.requestId);
     const holder = $("#saleReceipt");
     holder.hidden = false;
     if (!rows.length) { holder.innerHTML = '<h3>Sale already recorded</h3><p>Its records have since changed. Check History for the current details.</p>'; return; }
@@ -1205,10 +1252,13 @@
     const sum = function (key) { return rows.reduce(function (total, row) { return total + Math.round(num(row[key]) * 100); }, 0) / 100; };
     rows.forEach(function (row) { growers.set(row.grower, (growers.get(row.grower) || 0) + Math.round(row.growerPayout * 100)); });
     const memberPurchase = rows.every(function (row) { return row.memberPurchase === true; });
-    const kind = memberPurchase ? "Member purchase" : rows.some(function (row) { return row.memberPurchase === true; }) ? "Sale / member purchase" : "Sale";
-    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(rows.reduce(function (total, row) { return total + num(row.boxes); }, 0), "box", "boxes") + ' · ' + money.format(sum("gross")) + '</p><dl>' +
+    const kind = record.ownGrow ? "Own grow" : memberPurchase ? "Member purchase" : rows.some(function (row) { return row.memberPurchase === true; }) ? "Sale / member purchase" : "Sale";
+    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(rows.reduce(function (total, row) { return total + num(row.boxes); }, 0), "box", "boxes") + '</p><p>Send ' + money.format(sum("gross")) + ' to Clown of Chaos · Friends Cash <strong>21284082</strong>.</p>' +
+      (record.ownGrow ? '<p>Your grower and seller payouts total ' + money.format(sum("growerPayout") + sum("sellerPayout")) + '.</p>' : '') +
+      (memberPurchase && growers.get(record.seller) ? '<p>' + esc(record.seller) + ' earns ' + money.format(growers.get(record.seller) / 100) + ' back as a separate grower payout.</p>' : '') + ((memberPurchase || record.ownGrow) ? '<p>These boxes are now yours. Any personal resale profit is yours to keep.</p>' : '') + '<details class="form-details"><summary>See payout breakdown</summary><dl>' +
       Array.from(growers).map(function (entry) { return '<div><dt>' + esc(entry[0]) + ' · grower</dt><dd>' + money.format(entry[1] / 100) + '</dd></div>'; }).join("") +
-      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>Supply costs covered</dt><dd>' + money.format(sum("supplyDeduction")) + '</dd></div><div><dt>Gang keeps</dt><dd>' + money.format(sum("gangPayout")) + '</dd></div></dl>';
+      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>Supply costs covered</dt><dd>' + money.format(sum("supplyDeduction")) + '</dd></div><div><dt>Gang keeps</dt><dd>' + money.format(sum("gangPayout")) + '</dd></div></dl></details>';
+    holder.focus();
   }
   function updateSupplyPreview() {
     const form = $("#supplyForm");
@@ -1315,16 +1365,19 @@
     const form = event.currentTarget;
     if (!snapshotConfirmed) { setFormFeedback(form, "Refresh the tracker before saving. Your draft is still here.", "error"); return; }
     if (!state.capabilities.saleBatch) { setFormFeedback(form, "The sale update is not connected yet. Refresh the tracker and try again.", "error"); return; }
-    if (memberPurchaseActive() && !state.capabilities.memberPurchase) { setFormFeedback(form, "Member purchases are not connected yet. Refresh before saving.", "error"); return; }
+    if (memberPurchaseActive() && !pendingSale && state.capabilities.memberBoxPrice !== MEMBER_BOX_PRICE) { setFormFeedback(form, "Member purchases are not connected yet. Refresh before saving.", "error"); return; }
+    const checkingPrevious = !!pendingSale;
     if (!pendingSale) {
       const lines = saleLineValues();
       const requested = new Map();
-      const stock = saleStockTotals();
+      const stock = saleStockTotals(stockForEntry());
       const memberPurchase = memberPurchaseActive();
       let totalCents = 0;
       for (const line of lines) {
         const cents = previewTotalCents(line.boxes, line.unitPrice);
-        if (memberPurchase && Number(line.unitPrice) !== MEMBER_BOX_PRICE) { setFormFeedback(form, "Member purchases cost $2,000 per box.", "error"); return; }
+        if ((memberPurchase || ownGrowActive()) && Number(line.unitPrice) !== (memberPurchase ? MEMBER_BOX_PRICE : OWN_BOX_PRICE)) {
+          setFormFeedback(form, "The box price changed. Refresh before saving.", "error"); return;
+        }
         if (!line.strain || !Number.isSafeInteger(Number(line.boxes)) || Number(line.boxes) < 1 || line.unitPrice === "" || cents === null) { setFormFeedback(form, "Complete every strain row with whole boxes and a valid sale price.", "error"); return; }
         totalCents += cents;
         if (totalCents > MAX_MONEY_CENTS) { setFormFeedback(form, "This sale total is too large.", "error"); return; }
@@ -1337,6 +1390,10 @@
       if (!lines.length || lines.length > 100) { setFormFeedback(form, "Add between 1 and 100 strain rows.", "error"); return; }
       pendingSale = { timestamp: entryTimestamp(form), seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
       if (memberPurchase) pendingSale.memberPurchase = true;
+      if (form.elements.entryKind.value === "own") {
+        if (lines.length !== 1) { pendingSale = null; setFormFeedback(form, "Keep one strain at a time.", "error"); return; }
+        pendingSale.ownGrow = true;
+      }
       sessionStorage.setItem("ct_pending_sale", JSON.stringify(pendingSale));
     }
     const record = pendingSale;
@@ -1347,9 +1404,26 @@
     let saved;
     const boxes = record.lines.reduce(function (sum, line) { return sum + line.boxes; }, 0);
     const ok = await mutateWith(async function () {
-      try { saved = await request("addSaleBatch", { record: record }); return saved; }
-      catch (error) { if (!error.unconfirmedSave && !/access code denied/i.test(error.message) && generation === sessionGeneration) clearPendingSale(); throw error; }
-    }, (record.memberPurchase === true ? "Saved member purchase: " : "Saved one sale: ") + quantity(boxes, "box", "boxes") + ". Stock and payouts are updated.", form);
+      try {
+        if (!record.ownGrow) saved = await request("addSaleBatch", { record: record });
+        else if (checkingPrevious) {
+          saved = await request("bootstrap", { allowCached: false });
+          if (!saved.data.sales.some(row => row.reference === ownReference(record))) {
+            record.checkedMissing = true;
+            sessionStorage.setItem("ct_pending_sale", JSON.stringify(record));
+            const error = new Error("This entry is not in the current ledger. Check History before clearing it or entering it again.");
+            error.unconfirmedSave = true;
+            throw error;
+          }
+        } else {
+          const line = record.lines[0];
+          saved = await request("addSale", { record: { timestamp: record.timestamp, seller: record.seller, grower: record.seller,
+            strain: line.strain, boxes: line.boxes, unitPrice: OWN_BOX_PRICE, reference: ownReference(record) } });
+        }
+        return saved;
+      }
+      catch (error) { if (!(record.ownGrow && checkingPrevious) && !error.unconfirmedSave && !/access code denied/i.test(error.message) && generation === sessionGeneration) clearPendingSale(); throw error; }
+    }, (record.ownGrow ? "Saved kept boxes: " : record.memberPurchase === true ? "Saved member purchase: " : "Saved one sale: ") + quantity(boxes, "box", "boxes") + ". Stock and payouts are updated.", form);
     if (ok) {
       clearPendingSale();
       resetEntryForm(form, record);
@@ -1382,7 +1456,7 @@
     const memberPurchase = form.saleMemberPurchase.checked;
     if (memberPurchase && !state.capabilities.memberPurchase) { toast("Refresh before correcting a member purchase."); return; }
     if (!confirm("Save this correction? Affected payouts will reopen for manager confirmation.")) return;
-    const ok = await mutate("updateSale", { id: data.recordId, reason: data.reason, record: { timestamp: data.saleDate, seller: data.saleSeller, grower: data.saleGrower, strain: data.saleStrain, boxes: boxes, unitPrice: memberPurchase ? MEMBER_BOX_PRICE : num(data.salePrice), reference: data.saleReference, memberPurchase: memberPurchase } }, "Sale correction saved. Any affected payouts were reopened.");
+    const ok = await mutate("updateSale", { id: data.recordId, reason: data.reason, record: { timestamp: data.saleDate, seller: data.saleSeller, grower: data.saleGrower, strain: data.saleStrain, boxes: boxes, unitPrice: num(data.salePrice), reference: data.saleReference, memberPurchase: memberPurchase } }, "Sale correction saved. Any affected payouts were reopened.");
     if (ok) closeCorrection();
   });
   $("#memberForm").addEventListener("submit", async function (event) {
@@ -1410,7 +1484,23 @@
       return;
     }
     const viewButton = event.target.closest("[data-view], [data-go]");
-    if (viewButton) showView(viewButton.dataset.view || viewButton.dataset.go);
+    if (viewButton) {
+      if (viewButton.hasAttribute("data-after-grow") && !pendingSale) {
+        if (state.busy && !state.refreshing) return;
+        const form = $("#saleForm");
+        if (form.dataset.draftEdited === "true" && !confirm("Replace your unfinished entry with boxes from this grow?")) return;
+        resetEntryForm(form);
+        form.elements.entryKind.value = "own";
+        form.seller.value = viewButton.dataset.grower;
+        form.dataset.memberChosen = "true";
+        $("#saleLines").replaceChildren();
+        addSaleLine({ strain: viewButton.dataset.strain });
+        setFormFeedback(form, "");
+        updateSalePurchaseMode();
+        updateSalePreview();
+      }
+      showView(viewButton.dataset.view || viewButton.dataset.go);
+    }
     const actionElement = event.target.closest("[data-action]");
     const action = actionElement && actionElement.dataset.action;
     if (action === "refresh") { try { await loadData(true); } catch (_) {} }
@@ -1512,11 +1602,38 @@
   $("[data-strains]").addEventListener("change", function (event) {
     $("#growForm").price.value = event.target.selectedOptions[0] && event.target.selectedOptions[0].dataset.price || "";
   });
-  $("#saleForm").addEventListener("input", function () { $("#saleReceipt").hidden = true; updateSalePreview(); });
-  $("#saleForm").memberPurchase.addEventListener("change", function () { updateSalePurchaseMode(); updateSalePreview(); });
+  $("[data-dismiss-own]").addEventListener("click", function () {
+    if (state.busy || !pendingSale?.ownGrow || !pendingSale.checkedMissing) return;
+    if (!confirm("Clear this unconfirmed entry? Check History before recording these boxes again.")) return;
+    clearPendingSale();
+    resetEntryForm($("#saleForm"));
+    setFormFeedback($("#saleForm"), "");
+  });
+  $("#saleForm").addEventListener("input", function () { this.dataset.draftEdited = "true"; $("#saleReceipt").hidden = true; updateSalePreview(); });
+  $("#saleForm").addEventListener("change", function (event) {
+    if (event.target.name === "entryKind" && ownGrowActive() && saleLineValues().length > 1) {
+      if (!confirm("Keep one strain at a time. Remove the extra strain rows?")) {
+        this.elements.entryKind.value = this.dataset.previousKind || "customer";
+      } else {
+        $$(".sale-line", $("#saleLines")).slice(1).forEach(line => line.remove());
+        updateSaleLineLabels();
+      }
+    }
+    if (event.target.name === "entryKind" || (event.target.name === "seller" && (ownGrowActive() || memberPurchaseActive()))) {
+      $$(".sale-line", $("#saleLines")).forEach(function (line) {
+        const strain = $("[data-line-strain]", line).value;
+        refreshSaleLine(line, saleStockTotals(stockForEntry()).has(strain) ? strain : "");
+      });
+      updateSalePurchaseMode();
+    }
+    updateSalePreview();
+  });
   $("#correctionForm").saleMemberPurchase.addEventListener("change", updateCorrectionPurchaseMode);
   $("#supplyForm").addEventListener("input", updateSupplyPreview);
-  $("#growForm").addEventListener("input", updateGrowPreview);
+  $("#growForm").addEventListener("input", function () {
+    $("[data-after-grow]").hidden = true;
+    updateGrowPreview();
+  });
   $("[data-session-member]").addEventListener("change", function (event) {
     chooseHomeMember(event.target.value);
   });

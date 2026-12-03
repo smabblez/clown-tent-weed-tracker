@@ -105,3 +105,13 @@ table{font-size:.9375rem}th{font-size:.8125rem;letter-spacing:.04em}td small{fon
 .startup-card[hidden],.sync-notice[hidden]{display:none}
 .purchase-toggle{display:flex;align-items:center;gap:.8rem;min-height:48px;padding:.8rem 1rem;border:1px solid var(--line);border-radius:10px;background:#14200f;cursor:pointer}.purchase-toggle>input{flex:0 0 22px;width:22px;height:22px;min-height:22px;padding:0;accent-color:var(--green)}.purchase-toggle>span{margin:0;font-size:.95rem;line-height:1.5}.purchase-toggle small{margin-top:.15rem;color:var(--muted);font-size:.8rem;font-weight:500}input[readonly]{color:#cde1bd;background:#14200f}
 .sync-notice[data-kind=cached]{padding:.65rem 1rem;gap:.75rem}.sync-notice[data-kind=cached] p{font-size:.9rem}@media(max-width:600px){.sync-notice[data-kind=cached]{flex-direction:row;align-items:center}.sync-notice[data-kind=cached] .button{width:auto;padding:.65rem .8rem}}
+
+.split-details dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .45rem 1rem;
+  padding: 0 .75rem;
+  margin: .65rem 0;
+}
+.split-details dd { margin: 0; font-weight: 700; }
+.split-details #saleGrowerPreview { padding: 0 .75rem; }
