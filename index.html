@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261202.2">
+  <link rel="stylesheet" href="styles.css?v=20261202.3">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -91,7 +91,7 @@
       <article class="panel crew-panel" aria-labelledby="crew-title">
         <div class="panel-heading"><div><p class="eyebrow">THIS WAVE'S CREW</p><h2 id="crew-title">Current roster <span class="roster-count" data-roster-count>0</span></h2></div></div>
         <ul class="crew-list" id="crewRoster"></ul>
-        <div class="split-summary" aria-label="Sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Supply costs come from the gang share. Every 15 trimmings makes one box.</p></div>
+        <div class="split-summary" aria-label="Normal sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Normal sale split. Member purchases: 70% grower, 30% gang. Supplies come from the gang share. Every 15 trimmings makes one box.</p></div>
       </article>
     </section>
 
@@ -141,7 +141,8 @@
       <aside class="stock-notice" data-no-sale-stock hidden><p>There are no sale-ready boxes yet. Log at least 15 trimmings for a grower and strain before recording a sale.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></aside>
       <div class="form-layout sale-layout">
         <form class="panel tracker-form" id="saleForm">
-          <label><span>Seller</span><select name="seller" data-members required></select></label>
+          <label class="purchase-toggle"><input name="memberPurchase" type="checkbox" disabled><span>Member purchase · $2,000 per box<small>70% growers · 30% gang · no seller commission</small></span></label>
+          <label><span data-sale-person-label>Seller</span><select name="seller" data-members required></select></label>
           <div id="saleLines" class="sale-lines" role="group" aria-label="Stock included in this sale"></div>
           <div class="sale-line-actions">
             <button class="button secondary" type="button" data-add-sale-line>Add another strain</button>
@@ -151,7 +152,7 @@
             <label><span>Date and time</span><input name="date" type="datetime-local" required></label>
             <label><span>Sale note <i>optional</i></span><input name="reference" type="text" maxlength="80" placeholder="Buyer or receipt note"></label>
           </div></details>
-          <section class="payout-preview entry-preview" aria-label="Estimated payout split" aria-live="polite"><p class="eyebrow">ESTIMATED SPLIT</p><h2 data-preview-gross>$0</h2><p>Total sale</p><div><span>Growers · 70%</span><strong data-preview-grower>$0</strong></div><div id="saleGrowerPreview" class="sale-grower-preview"></div><div><span>Seller · 15%</span><strong data-preview-seller>$0</strong></div><div><span>Supplies from gang's 15%</span><strong data-preview-supplies>-$0</strong></div><div><span>Gang keeps</span><strong data-preview-gang>$0</strong></div><small>Saving checks all selected stock and the latest supply balance before confirming this split.</small></section>
+          <section class="payout-preview entry-preview" aria-label="Estimated payout split" aria-live="polite"><p class="eyebrow">ESTIMATED SPLIT</p><h2 data-preview-gross>$0</h2><p data-preview-sale-label>Total sale</p><div><span>Growers · 70%</span><strong data-preview-grower>$0</strong></div><div id="saleGrowerPreview" class="sale-grower-preview"></div><div><span data-preview-seller-label>Seller · 15%</span><strong data-preview-seller>$0</strong></div><div><span data-preview-supplies-label>Supplies from gang's 15%</span><strong data-preview-supplies>-$0</strong></div><div><span>Gang keeps</span><strong data-preview-gang>$0</strong></div><small>Saving checks all selected stock and the latest supply balance before confirming this split.</small></section>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <div id="saleReceipt" class="sale-receipt" aria-live="polite" hidden></div>
           <button class="button sale full" type="submit">Save sale</button>
@@ -232,11 +233,12 @@
         <div class="field-grid two"><label><span>Reference value per box</span><input name="growPrice" type="number" min="0" step="0.01" required></label><label><span>Notes</span><input name="growNotes" type="text" maxlength="300"></label></div>
       </div>
       <div data-correction-sale hidden>
-        <div class="field-grid two"><label><span>Date and time</span><input name="saleDate" type="datetime-local" required></label><label><span>Seller</span><select name="saleSeller" data-members required></select></label></div>
+        <label class="purchase-toggle"><input name="saleMemberPurchase" type="checkbox"><span>Member purchase · $2,000 per box<small>No seller commission</small></span></label>
+        <div class="field-grid two"><label><span>Date and time</span><input name="saleDate" type="datetime-local" required></label><label><span data-correction-person-label>Seller</span><select name="saleSeller" data-members required></select></label></div>
         <div class="field-grid two"><label><span>Source grower</span><select name="saleGrower" data-members required></select></label><label><span>Strain</span><select name="saleStrain" data-strains required></select></label></div>
         <div class="field-grid two"><label><span>Boxes sold</span><input name="saleBoxes" type="number" min="1" step="1" required></label><label><span>Sale price per box</span><input name="salePrice" type="number" min="0" step="0.01" required></label></div>
         <label><span>Reference</span><input name="saleReference" type="text" maxlength="120"></label>
-        <p class="correction-warning">Changing the seller, grower, strain, boxes, or price reopens both payouts so a manager can confirm the corrected amounts.</p>
+        <p class="correction-warning">Changing the people, purchase type, stock, or price reopens affected payouts for confirmation.</p>
       </div>
       <div data-correction-supply hidden>
         <div class="field-grid two"><label><span>Date and time</span><input name="supplyDate" type="datetime-local" required></label><label><span>Bought by</span><select name="supplyBuyer" data-members required></select></label></div>
@@ -250,6 +252,6 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="app.js?v=20261202.2"></script>
+  <script src="app.js?v=20261202.3"></script>
 </body>
 </html>
