@@ -1273,12 +1273,12 @@
       ? buyer + " earns " + money.format(share / 100) + " back as a separate grower payout."
       : "This box is yours. Any personal resale is yours to keep.";
     $("[data-preview-seller-label]").textContent = memberPurchase ? "Seller · no commission" : "Seller · 15%";
-    $("[data-preview-supplies-label]").textContent = "Supplies from gang's " + (memberPurchase ? "30%" : "15%");
+    $("[data-preview-gang-label]").textContent = memberPurchase ? "Gang share · 30%" : "Gang share · 15%";
     const boxes = lines.reduce(function (sum, line) { return sum + num(line.boxes); }, 0);
     $("[data-sale-boxes-total]").textContent = quantity(boxes, "box", "boxes") + " total";
     $("[data-preview-gross]").textContent = preview ? money.format(preview.totals.gross / 100) : "Check stock and amounts";
-    ["grower", "seller", "gang"].forEach(function (key) { $("[data-preview-" + key + "]").textContent = preview ? money.format(preview.totals[key] / 100) : "--"; });
-    $("[data-preview-supplies]").textContent = preview ? "-" + money.format(preview.totals.supplyDeduction / 100) : "--";
+    ["grower", "seller"].forEach(function (key) { $("[data-preview-" + key + "]").textContent = preview ? money.format(preview.totals[key] / 100) : "--"; });
+    $("[data-preview-gang]").textContent = preview ? money.format((preview.totals.gang + preview.totals.supplyDeduction) / 100) : "--";
     $("#saleGrowerPreview").innerHTML = preview ? Array.from(preview.growers).map(function (entry) { return '<p><span>' + esc(entry[0]) + '</span><strong>' + money.format(entry[1] / 100) + '</strong></p>'; }).join("") : "";
   }
   function ownReference(record) {
@@ -1296,12 +1296,14 @@
     const sum = function (key) { return rows.reduce(function (total, row) { return total + Math.round(num(row[key]) * 100); }, 0) / 100; };
     rows.forEach(function (row) { growers.set(row.grower, (growers.get(row.grower) || 0) + Math.round(row.growerPayout * 100)); });
     const memberPurchase = rows.every(function (row) { return row.memberPurchase === true; });
-    const kind = record.ownGrow ? "Own grow" : memberPurchase ? "Member purchase" : rows.some(function (row) { return row.memberPurchase === true; }) ? "Sale / member purchase" : "Sale";
+    const mixedPurchase = !memberPurchase && rows.some(row => row.memberPurchase === true);
+    const gangLabel = mixedPurchase ? "Gang share" : memberPurchase ? "Gang share · 30%" : "Gang share · 15%";
+    const kind = record.ownGrow ? "Own grow" : memberPurchase ? "Member purchase" : mixedPurchase ? "Sale / member purchase" : "Sale";
     holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(rows.reduce(function (total, row) { return total + num(row.boxes); }, 0), "box", "boxes") + '</p><p>Send ' + money.format(sum("gross")) + ' to Clown of Chaos · Friends Cash <strong>21284082</strong>.</p>' +
       (record.ownGrow ? '<p>Your grower and seller payouts total ' + money.format(sum("growerPayout") + sum("sellerPayout")) + '.</p>' : '') +
       (memberPurchase && growers.get(record.seller) ? '<p>' + esc(record.seller) + ' earns ' + money.format(growers.get(record.seller) / 100) + ' back as a separate grower payout.</p>' : '') + ((memberPurchase || record.ownGrow) ? '<p>These boxes are now yours. Any personal resale profit is yours to keep.</p>' : '') + '<details class="form-details"><summary>See payout breakdown</summary><dl>' +
       Array.from(growers).map(function (entry) { return '<div><dt>' + esc(entry[0]) + ' · grower</dt><dd>' + money.format(entry[1] / 100) + '</dd></div>'; }).join("") +
-      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>Supply costs covered</dt><dd>' + money.format(sum("supplyDeduction")) + '</dd></div><div><dt>Gang keeps</dt><dd>' + money.format(sum("gangPayout")) + '</dd></div></dl></details>';
+      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>' + gangLabel + '</dt><dd>' + money.format(sum("gangPayout") + sum("supplyDeduction")) + '</dd></div></dl></details>';
     holder.focus();
   }
   function updateSupplyPreview() {
