@@ -801,9 +801,13 @@
     $$("input, select, textarea, [data-add-sale-line], [data-remove-sale-line]", $("#saleForm")).forEach(function (element) { element.disabled = locked; });
     if (!locked) updateSaleLineLabels();
   }
+  function checkedGrowers(line) {
+    return $$("input:checked", line.growerField).map(input => input.value);
+  }
   function saleLineValues() {
     return $$(".sale-line", $("#saleLines")).map(function (line) {
-      return { strain: $("[data-line-strain]", line).value, preferredGrower: line.growerSelect.value || undefined, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
+      const growers = checkedGrowers(line);
+      return { strain: $("[data-line-strain]", line).value, preferredGrowers: growers.length ? growers : undefined, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
     });
   }
   function ownGrowActive() {
@@ -872,13 +876,13 @@
   }
   function updateSaleLineLabels() {
     const rows = $$(".sale-line", $("#saleLines"));
-    const fields = new Set(rows.map(row => row.growerSelect.closest("label")));
+    const fields = new Set(rows.map(row => row.growerField));
     $$("#saleOptions [data-owner-field]").forEach(field => { if (!fields.has(field)) field.remove(); });
     rows.forEach(function (row, index) {
       $("legend", row).textContent = "Stock line " + (index + 1);
       const strain = $("[data-line-strain]", row).value;
-      const caption = rows.length === 1 ? "Use a grower’s boxes first" : "Grower for line " + (index + 1) + (strain ? " · " + strain : "");
-      row.growerSelect.previousElementSibling.textContent = caption;
+      const caption = rows.length === 1 ? "Whose boxes should sell first?" : "Growers for line " + (index + 1) + (strain ? " · " + strain : "");
+      $("legend", row.growerField).textContent = caption;
       const remove = $("[data-remove-sale-line]", row);
       remove.hidden = rows.length === 1;
       remove.disabled = rows.length === 1 || !!pendingSale;
@@ -895,16 +899,16 @@
       '<label><span>Strain</span><select name="strain' + key + '" data-line-strain required></select></label>' +
       '<div class="field-grid two"><label><span data-box-label>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>' +
       '<label><span data-price-label>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" placeholder="3000" required></label></div>';
-    const field = document.createElement("label");
+    const field = document.createElement("fieldset");
     field.dataset.ownerField = "";
-    field.innerHTML = '<span></span><select name="grower' + key + '" data-line-grower></select><small>Any boxes still needed come from the oldest available stock.</small>';
-    line.growerSelect = $("select", field);
+    field.innerHTML = '<legend></legend><small>Check any growers to use first. The rest comes from the oldest stock of this strain.</small><div data-grower-options></div>';
+    line.growerField = field;
     const options = $("#saleOptions");
-    options.insertBefore(field, options.querySelector("label:not([data-owner-field])"));
+    options.insertBefore(field, options.querySelector(":scope > label"));
     $("#saleLines").appendChild(line);
     $("[data-line-boxes]", line).value = value.boxes == null ? "" : value.boxes;
     $("[data-line-price]", line).value = value.unitPrice == null ? "" : value.unitPrice;
-    refreshSaleLine(line, value.strain || "", value.preferredGrower || value.grower || "");
+    refreshSaleLine(line, value.strain || "", value.preferredGrowers || [value.preferredGrower || value.grower].filter(Boolean));
     setLinePurchaseMode(line, memberPurchaseActive() || ownGrowActive());
     updateSaleLineLabels();
     if (focus) $("[data-line-strain]", line).focus();
@@ -922,17 +926,22 @@
     return growers;
   }
   function refreshGrowers(line, requested) {
-    const select = line.growerSelect;
-    const strain = $("[data-line-strain]", line).value;
-    const growers = growerStock(strain);
-    const prior = ownGrowActive() ? $("#saleForm").seller.value : requested === undefined ? select.value : requested;
-    select.replaceChildren(new Option(strain ? "Oldest first (automatic)" : "Choose a strain first", ""));
-    Array.from(growers).sort((a, b) => a[0].localeCompare(b[0])).forEach(function ([name, boxes]) {
-      select.add(new Option(name + " — " + quantity(boxes, "box", "boxes"), name));
+    const groups = growerStock($("[data-line-strain]", line).value);
+    const selected = new Set(requested === undefined ? checkedGrowers(line) : requested);
+    const options = $("[data-grower-options]", line.growerField);
+    options.replaceChildren();
+    line.growerField.hidden = ownGrowActive() || !groups.size;
+    if (line.growerField.hidden) return;
+    Array.from(groups).sort((a, b) => a[0].localeCompare(b[0])).forEach(function ([name, boxes]) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = name;
+      input.checked = selected.has(name);
+      input.disabled = !!pendingSale;
+      label.append(input, document.createTextNode(name + " · " + quantity(boxes, "box", "boxes")));
+      options.appendChild(label);
     });
-    if (prior && !growers.has(prior)) select.add(new Option(prior + " — no stock available", prior));
-    select.value = prior || "";
-    select.closest("label").hidden = ownGrowActive();
   }
   function refreshSaleLine(line, selectedStrain, selectedGrower) {
     const select = $("[data-line-strain]", line);
@@ -1207,11 +1216,11 @@
     const lots = stock.map(lot => Object.assign({}, lot));
     const owners = lines.map(() => new Map());
     const needed = lines.map(line => Number(line.boxes));
-    function take(index, grower) {
+    function take(index, growers) {
       const line = lines[index];
       for (const lot of lots) {
         if (!needed[index]) break;
-        if (!lot.boxes || lot.strain !== line.strain || (grower && lot.grower !== grower)) continue;
+        if (!lot.boxes || lot.strain !== line.strain || (growers && !growers.has(lot.grower))) continue;
         const count = Math.min(needed[index], lot.boxes);
         lot.boxes -= count;
         needed[index] -= count;
@@ -1220,8 +1229,11 @@
       }
     }
     // Reserve named growers across the batch before filling remaining boxes in date order.
-    lines.forEach((line, i) => { if (line.grower) take(i, line.grower); });
-    lines.forEach((line, i) => { if (line.preferredGrower) take(i, line.preferredGrower); });
+    lines.forEach((line, i) => { if (line.grower) take(i, new Set([line.grower])); });
+    lines.forEach((line, i) => {
+      const names = line.preferredGrowers || (line.preferredGrower ? [line.preferredGrower] : []);
+      if (names.length) take(i, new Set(names));
+    });
     const allocations = [];
     lines.forEach((line, i) => {
       if (!line.grower) take(i);
@@ -1248,7 +1260,7 @@
     return { totals: totals, growers: growers };
   }
   function updateSalePreview() {
-    const lines = saleLineValues();
+    const lines = pendingSale ? pendingSale.lines : saleLineValues();
     const memberPurchase = memberPurchaseActive();
     const own = ownGrowActive();
     const preview = previewSaleAllocation(lines, stockForEntry(), supplySummary().outstanding, memberPurchase);
@@ -1404,10 +1416,10 @@
       if (!ownGrowActive() && !state.capabilities.chooseGrower) {
         setFormFeedback(form, "Refresh the tracker to load grower selection before saving.", "error"); return;
       }
-      if (!ownGrowActive() && lines.some(line => !line.preferredGrower) && !state.capabilities.autoGrower) {
+      if (!ownGrowActive() && lines.some(line => !line.preferredGrowers) && !state.capabilities.autoGrower) {
         setFormFeedback(form, "Refresh the tracker to load oldest-first sales.", "error"); return;
       }
-      if (!ownGrowActive() && lines.some(line => line.preferredGrower) && !state.capabilities.preferredGrower) {
+      if (!ownGrowActive() && lines.some(line => line.preferredGrowers) && !state.capabilities.multipleGrowers) {
         setFormFeedback(form, "Refresh the tracker to load grower preferences.", "error"); return;
       }
       const memberPurchase = memberPurchaseActive();
@@ -1634,7 +1646,7 @@
   $("#saleLines").addEventListener("change", function (event) {
     if (event.target.matches("[data-line-strain]")) {
       const line = event.target.closest(".sale-line");
-      refreshGrowers(line, "");
+      refreshGrowers(line, []);
       updateSaleLineLabels();
       fillRememberedSalePrice(line);
     }
@@ -1661,11 +1673,9 @@
       }
     }
     if (event.target.name === "entryKind" || (event.target.name === "seller" && (ownGrowActive() || memberPurchaseActive()))) {
-      const formForSale = this;
       $$(".sale-line", $("#saleLines")).forEach(function (line) {
         const strain = $("[data-line-strain]", line).value;
-        const grower = formForSale.dataset.previousKind === "own" ? "" : line.growerSelect.value;
-        refreshSaleLine(line, saleStockTotals(stockForEntry()).has(strain) ? strain : "", growerStock(strain).has(grower) ? grower : "");
+        refreshSaleLine(line, saleStockTotals(stockForEntry()).has(strain) ? strain : "");
       });
       updateSalePurchaseMode();
     }
