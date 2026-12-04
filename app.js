@@ -803,7 +803,7 @@
   }
   function saleLineValues() {
     return $$(".sale-line", $("#saleLines")).map(function (line) {
-      return { strain: $("[data-line-strain]", line).value, grower: $("[data-line-grower]", line).value, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
+      return { strain: $("[data-line-strain]", line).value, grower: $("[data-line-grower]", line).value || undefined, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
     });
   }
   function ownGrowActive() {
@@ -888,7 +888,7 @@
     line.className = "sale-line";
     line.innerHTML = '<legend>Strain</legend><div class="sale-line-heading"><button class="text-button" type="button" data-remove-sale-line>Remove</button></div>' +
       '<label><span>Strain</span><select name="strain' + key + '" data-line-strain required></select></label>' +
-      '<label><span>Whose stock?</span><select name="grower' + key + '" data-line-grower required></select></label>' +
+      '<label><span>Whose stock? (optional)</span><select name="grower' + key + '" data-line-grower></select></label>' +
       '<p class="entry-hint" data-line-available></p><div class="field-grid two"><label><span data-box-label>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>' +
       '<label><span data-price-label>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" placeholder="3000" required></label></div>';
     $("#saleLines").appendChild(line);
@@ -915,13 +915,13 @@
     const select = $("[data-line-grower]", line);
     const strain = $("[data-line-strain]", line).value;
     const growers = growerStock(strain);
-    const prior = requested === undefined ? select.value : requested;
-    select.replaceChildren(new Option(strain ? "Choose a grower" : "Choose a strain first", ""));
+    const prior = ownGrowActive() ? $("#saleForm").seller.value : requested === undefined ? select.value : requested;
+    select.replaceChildren(new Option(strain ? "Oldest first (automatic)" : "Choose a strain first", ""));
     Array.from(growers).sort((a, b) => a[0].localeCompare(b[0])).forEach(function ([name, boxes]) {
       select.add(new Option(name + " — " + quantity(boxes, "box", "boxes"), name));
     });
     if (prior && !growers.has(prior)) select.add(new Option(prior + " — no stock available", prior));
-    select.value = prior || (growers.size === 1 ? growers.keys().next().value : "");
+    select.value = prior || "";
     select.closest("label").hidden = ownGrowActive();
   }
   function refreshSaleLine(line, selectedStrain, selectedGrower) {
@@ -962,7 +962,7 @@
       const line = lines[index];
       const available = growerStock(line.strain).get(line.grower) || 0;
       $("[data-line-available]", element).textContent = line.grower && line.strain ? line.grower + " has " + quantity(available, "box", "boxes") + " available." :
-        line.strain ? "Choose whose stock these boxes come from." :
+        line.strain ? "Uses the oldest entered grow date first." :
         ownGrowActive() && $("#saleForm").seller.value && !stock.size ? "This grower has no full boxes available." : "Choose a strain to see available boxes.";
     });
   }
@@ -1205,34 +1205,42 @@
       }
     }
   }
+  function allocateSaleLines(lines, stock) {
+    const lots = stock.map(lot => Object.assign({}, lot));
+    const allocations = lines.map(() => []);
+    const indices = lines.map((_, index) => index);
+    // Reserve explicit picks before assigning the remaining stock by grow date.
+    const order = indices.filter(i => lines[i].grower).concat(indices.filter(i => !lines[i].grower));
+    for (const index of order) {
+      const line = lines[index];
+      let needed = Number(line.boxes);
+      const byGrower = new Map();
+      for (const lot of lots) {
+        if (!needed) break;
+        if (!lot.boxes || lot.strain !== line.strain || (line.grower && lot.grower !== line.grower)) continue;
+        const take = Math.min(needed, lot.boxes);
+        lot.boxes -= take;
+        needed -= take;
+        byGrower.set(lot.grower, (byGrower.get(lot.grower) || 0) + take);
+      }
+      if (needed) throw new Error((line.grower || "The lockup") + " has " + (line.boxes - needed) + " boxes of " + line.strain + " available for this line.");
+      byGrower.forEach((boxes, grower) => allocations[index].push(Object.assign({}, line, {grower, boxes})));
+    }
+    return [].concat(...allocations);
+  }
   function previewSaleAllocation(lines, stock, supplyBalance, memberPurchase = false) {
-    const available = stock.map(function (lot) { return Object.assign({}, lot); });
     const totals = { gross: 0, grower: 0, seller: 0, supplyDeduction: 0, gang: 0 };
     const growers = new Map();
     let recovery = supplyBalance;
-    for (const line of lines) {
-      const cents = previewTotalCents(line.boxes, line.unitPrice);
-      if (cents === null) return null;
-      let remaining = Number(line.boxes);
-      if (!remaining) continue;
-      if (!line.strain) return null;
-      const allocations = new Map();
-      for (const lot of available) {
-        if (lot.strain !== line.strain || lot.grower !== line.grower || !remaining) continue;
-        const take = Math.min(remaining, lot.boxes);
-        if (take <= 0) continue;
-        lot.boxes -= take;
-        remaining -= take;
-        allocations.set(lot.grower, (allocations.get(lot.grower) || 0) + take);
-      }
-      if (remaining) return null;
-      for (const [grower, boxes] of allocations) {
-        const split = splitSale(boxes, line.unitPrice, recovery, memberPurchase);
-        if (!split) return null;
-        Object.keys(totals).forEach(function (key) { totals[key] += Math.round(split[key] * 100); });
-        recovery = rounded(recovery - split.supplyDeduction);
-        growers.set(grower, (growers.get(grower) || 0) + Math.round(split.grower * 100));
-      }
+    if (lines.some(line => previewTotalCents(line.boxes, line.unitPrice) === null)) return null;
+    let allocations;
+    try { allocations = allocateSaleLines(lines, stock); } catch (_) { return null; }
+    for (const line of allocations) {
+      const split = splitSale(line.boxes, line.unitPrice, recovery, memberPurchase);
+      if (!split) return null;
+      Object.keys(totals).forEach(function (key) { totals[key] += Math.round(split[key] * 100); });
+      recovery = rounded(recovery - split.supplyDeduction);
+      growers.set(line.grower, (growers.get(line.grower) || 0) + Math.round(split.grower * 100));
     }
     if (totals.gross > MAX_MONEY_CENTS) return null;
     return { totals: totals, growers: growers };
@@ -1395,7 +1403,9 @@
       if (!ownGrowActive() && !state.capabilities.chooseGrower) {
         setFormFeedback(form, "Refresh the tracker to load grower selection before saving.", "error"); return;
       }
-      const requested = new Map();
+      if (!ownGrowActive() && lines.some(line => !line.grower) && !state.capabilities.autoGrower) {
+        setFormFeedback(form, "Refresh the tracker to load oldest-first sales.", "error"); return;
+      }
       const memberPurchase = memberPurchaseActive();
       let totalCents = 0;
       for (const line of lines) {
@@ -1406,13 +1416,9 @@
         if (!line.strain || !Number.isSafeInteger(Number(line.boxes)) || Number(line.boxes) < 1 || line.unitPrice === "" || cents === null) { setFormFeedback(form, "Complete every strain row with whole boxes and a valid sale price.", "error"); return; }
         totalCents += cents;
         if (totalCents > MAX_MONEY_CENTS) { setFormFeedback(form, "This sale total is too large.", "error"); return; }
-        if (!line.grower) { setFormFeedback(form, "Choose whose stock each line comes from.", "error"); return; }
-        const key = JSON.stringify([line.strain, line.grower]);
-        const boxes = (requested.get(key) || 0) + Number(line.boxes);
-        requested.set(key, boxes);
-        const available = growerStock(line.strain).get(line.grower) || 0;
-        if (boxes > available) { setFormFeedback(form, line.grower + " has " + quantity(available, "box", "boxes") + " of " + line.strain + " available across all rows.", "error"); return; }
       }
+      try { allocateSaleLines(lines, stockForEntry()); }
+      catch (error) { setFormFeedback(form, error.message, "error"); return; }
       if (!lines.length || lines.length > 100) { setFormFeedback(form, "Add between 1 and 100 strain rows.", "error"); return; }
       pendingSale = { timestamp: entryTimestamp(form), seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
       if (memberPurchase) pendingSale.memberPurchase = true;
@@ -1650,9 +1656,10 @@
       }
     }
     if (event.target.name === "entryKind" || (event.target.name === "seller" && (ownGrowActive() || memberPurchaseActive()))) {
+      const formForSale = this;
       $$(".sale-line", $("#saleLines")).forEach(function (line) {
         const strain = $("[data-line-strain]", line).value;
-        const grower = $("[data-line-grower]", line).value;
+        const grower = formForSale.dataset.previousKind === "own" ? "" : $("[data-line-grower]", line).value;
         refreshSaleLine(line, saleStockTotals(stockForEntry()).has(strain) ? strain : "", growerStock(strain).has(grower) ? grower : "");
       });
       updateSalePurchaseMode();
