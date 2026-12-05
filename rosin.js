@@ -1,0 +1,237 @@
+(() => {
+  "use strict";
+  window.createRosinTracker = function createRosinTracker(deps) {
+    const { request, mutateWith, getState, canWrite, esc, money, nowInput } = deps;
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const pressForm = $("#rosinPressForm"), saleForm = $("#rosinSaleForm");
+    const forms = [pressForm, saleForm];
+    const KEY = "ct_pending_rosin_v1", MEMBER_PRICE = 300, CUSTOMER_PRICE = 500;
+    const MAX_CENTS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
+    const config = window.TRACKER_CONFIG || {};
+    let generation = 0, saving = false, savedPending = null, storageError = "", customerPrice = String(CUSTOMER_PRICE), lastHomeMember = "";
+    const integer = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+    function validMoney(value, units = 1) {
+      if (String(value).trim() === "") return null;
+      const n = Number(value), cents = Math.round(n * 100);
+      return Number.isFinite(n) && n > 0 && Math.abs(n * 100 - cents) < 0.00001 && Number.isSafeInteger(cents * units) && cents * units <= MAX_CENTS ? cents : null;
+    }
+    function feedback(form, message, kind = "error") {
+      const node = $("[data-form-feedback]", form);
+      node.textContent = message || ""; node.hidden = !message; node.dataset.kind = kind;
+    }
+    function validPending(value) {
+      if (!value || !["pressRosin", "addRosinSale"].includes(value.action)) return false;
+      const r = value.record;
+      if (!r || typeof r.requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(r.requestId) || !integer(r.quantity) || !Number.isFinite(Date.parse(r.timestamp))) return false;
+      if (value.action === "pressRosin") return typeof r.strain === "string" && !!r.strain && (r.grower === undefined || typeof r.grower === "string");
+      return (r.strain === undefined || typeof r.strain === "string") && typeof r.seller === "string" && !!r.seller && typeof r.memberPurchase === "boolean" && validMoney(r.unitPrice, r.quantity) !== null && (!r.memberPurchase || r.unitPrice === MEMBER_PRICE) && (r.preferredGrowers === undefined || Array.isArray(r.preferredGrowers) && r.preferredGrowers.every(name => typeof name === "string"));
+    }
+    function readPending() {
+      try {
+        const raw = sessionStorage.getItem(KEY);
+        if (!raw) return null;
+        const saved = JSON.parse(raw);
+        if (saved.api !== config.API_URL || saved.wave !== (config.WAVE_LABEL || "") || !validPending(saved.pending)) throw Error("Invalid pending entry");
+        return saved.pending;
+      } catch (_) { storageError = "An unfinished rosin entry could not be restored. Check History before entering it again."; return null; }
+    }
+    function persistPending(value) {
+      const serialized = JSON.stringify({ api: config.API_URL, wave: config.WAVE_LABEL || "", pending: value });
+      try {
+        sessionStorage.setItem(KEY, serialized);
+        if (sessionStorage.getItem(KEY) !== serialized) throw Error("Storage unavailable");
+      } catch (_) { throw Error("This tab cannot keep a safe retry record. Enable browser storage before saving."); }
+      savedPending = value;
+    }
+    function clearPending() {
+      try { sessionStorage.removeItem(KEY); }
+      catch (_) { storageError = "The entry was saved, but this tab could not clear its retry record. Reload before adding another entry."; return false; }
+      savedPending = null; return true;
+    }
+    savedPending = readPending();
+    const pendingForm = () => savedPending && (savedPending.action === "pressRosin" ? pressForm : saleForm);
+    function stock(strain) { return (getState().rosinStock || []).filter(row => row.strain === strain); }
+    function pressCapacity(strain, grower) { return stock(strain).filter(row => !grower || row.grower === grower).reduce((sum, row) => sum + Math.floor(Math.max(0, Number(row.bags) || 0) / 6), 0); }
+    function saleStock(strain) { return strain ? stock(strain) : (getState().rosinStock || []); }
+    function readyCount(strain) { return saleStock(strain).reduce((sum, row) => sum + Math.max(0, Number(row.ready) || 0), 0); }
+    function options(select, values, placeholder, forced) {
+      const current = forced === undefined ? select.value : forced;
+      const names = Array.from(new Set(values.filter(Boolean)));
+      if (forced && !names.includes(forced)) names.push(forced);
+      select.innerHTML = '<option value="">' + esc(placeholder) + '</option>' + names.map(name => '<option value="' + esc(name) + '">' + esc(name) + '</option>').join("");
+      select.value = names.includes(current) ? current : "";
+    }
+    function restoreFields() {
+      if (!savedPending) return;
+      const form = pendingForm(), r = savedPending.record;
+      for (const name of ["quantity", "unitPrice", "reference"]) if (form.elements[name]) form.elements[name].value = r[name] === undefined ? "" : String(r[name]);
+      form.elements.date.value = r.timestamp;
+      form.dataset.dateEdited = "true";
+      if (form === saleForm) form.elements.mode.value = r.memberPurchase ? "member" : "customer";
+    }
+    function renderChoices() {
+      const state = getState(), pendingPress = savedPending?.action === "pressRosin" ? savedPending.record : null, pendingSale = savedPending?.action === "addRosinSale" ? savedPending.record : null;
+      const rows = state.rosinStock || [];
+      options(pressForm.elements.strain, rows.filter(row => Number(row.bags) > 0).map(row => row.strain), "Choose a strain", pendingPress?.strain);
+      const eligiblePressStrains = Array.from(new Set(rows.filter(row => Number(row.bags) >= 6).map(row => row.strain)));
+      if (!pendingPress && !pressForm.elements.strain.value && eligiblePressStrains.length === 1) pressForm.elements.strain.value = eligiblePressStrains[0];
+      options(saleForm.elements.strain, rows.filter(row => Number(row.ready) > 0).map(row => row.strain), "Any ready rosin", pendingSale ? pendingSale.strain || "" : undefined);
+      options(pressForm.elements.grower, stock(pressForm.elements.strain.value).filter(row => Number(row.bags) > 0).map(row => row.grower), "Use available growers", pendingPress?.grower);
+      options(saleForm.elements.seller, state.members || [], "Choose a member", pendingSale?.seller);
+      if (!pendingSale && (state.memberName !== lastHomeMember || !saleForm.elements.seller.value) && (state.members || []).includes(state.memberName)) saleForm.elements.seller.value = state.memberName;
+      lastHomeMember = state.memberName || "";
+      const selected = pendingSale?.preferredGrowers || $$("[data-rosin-preferred]:checked", saleForm).map(node => node.value);
+      const eligible = saleStock(saleForm.elements.strain.value).filter(row => Number(row.ready) > 0);
+      const growers = new Map();
+      eligible.forEach(row => growers.set(row.grower, (growers.get(row.grower) || 0) + Number(row.ready)));
+      if (pendingSale) selected.forEach(name => { if (!growers.has(name)) growers.set(name, 0); });
+      $("[data-rosin-growers]", saleForm).innerHTML = growers.size ? Array.from(growers, ([name, ready]) => '<label><input type="checkbox" data-rosin-preferred value="' + esc(name) + '"' + (selected.includes(name) ? " checked" : "") + '><span>' + esc(name) + '<small>' + ready + ' ready</small></span></label>').join("") : '<p class="entry-hint">Choose a strain with finished rosin.</p>';
+      if (!pendingPress && !pressForm.dataset.quantityEdited) pressForm.elements.quantity.value = pressCapacity(pressForm.elements.strain.value, pressForm.elements.grower.value) || "";
+    }
+    function updatePreviews() {
+      const press = pressForm.elements, sale = saleForm.elements, capacity = pressCapacity(press.strain.value, press.grower.value), units = integer(press.quantity.value);
+      const rawRows = stock(press.strain.value).filter(row => !press.grower.value || row.grower === press.grower.value);
+      const raw = rawRows.reduce((sum, row) => sum + Math.max(0, Number(row.bags) || 0), 0);
+      const loose = rawRows.reduce((sum, row) => sum + Math.max(0, Number(row.bags) || 0) % 6, 0);
+      $("[data-rosin-press-preview]").textContent = !press.strain.value ? "Choose a strain to see how much you can press." : capacity + " rosin can be pressed from " + raw + " raw bags. " + (units && units <= capacity ? "This uses " + units*6 + " bags and leaves " + (raw-units*6) + "." : loose + " loose bags stay with their growers.");
+      const member = sale.mode.value === "member", count = integer(sale.quantity.value), ready = readyCount(sale.strain.value);
+      sale.unitPrice.readOnly = member;
+      if (member && !savedPending) sale.unitPrice.value = String(MEMBER_PRICE);
+      const cents = validMoney(sale.unitPrice.value, count || 1);
+      $("[data-rosin-person-label]").textContent = member ? "Buyer" : "Seller";
+      $("[data-rosin-member-note]").hidden = !member;
+      $("[data-rosin-seller-label]").textContent = member ? "Seller commission · none" : "Seller · 15%";
+      $("[data-rosin-gang-label]").textContent = member ? "Gang share · 30%" : "Gang share · 15%";
+      $("[data-rosin-sale-stock]").textContent = ready + " finished rosin available" + (sale.strain.value ? " · " + sale.strain.value : " · all strains") + "." + (!ready ? " Press raw bags before selling." : count > ready ? " Enter a smaller quantity or press more stock." : "");
+      const gross = count && cents !== null ? count*cents : 0, grower = Math.round(gross*70/100), seller = member ? 0 : Math.round(gross*15/100);
+      for (const [name, amount] of Object.entries({gross, grower, seller, gang:gross-grower-seller})) $("[data-rosin-" + name + "]").textContent = money.format(amount/100);
+    }
+    function availability() {
+      const state = getState(), allowed = Boolean(canWrite() && state.capabilities?.rosin && !saving && !storageError);
+      forms.forEach(form => {
+        const ownPending = pendingForm() === form;
+        const lock = !state.accessCode || saving || !!savedPending || !!storageError;
+        $$("input,select,textarea,button[type=button]", form).forEach(field => { field.disabled = lock; });
+        const button = $("button[type=submit]", form);
+        let valid = true;
+        if (!savedPending) {
+          const f = form.elements, count = integer(f.quantity.value);
+          valid = count > 0 && (form === pressForm ? !!f.strain.value && count <= pressCapacity(f.strain.value, f.grower.value) : !!f.seller.value && count <= readyCount(f.strain.value) && validMoney(f.unitPrice.value, count) !== null && (f.mode.value !== "member" || state.capabilities.memberRosinPrice === MEMBER_PRICE));
+        }
+        button.disabled = !allowed || !!savedPending && !ownPending || !valid;
+        button.textContent = saving && ownPending ? "Saving..." : ownPending ? "Check previous save" : form === pressForm ? "Save pressed rosin" : form.elements.mode.value === "member" ? "Save member purchase" : "Save rosin sale";
+        const hint = $("[data-rosin-connection]", form);
+        const message = storageError || (!state.capabilities?.rosin ? "Refresh to connect rosin stock and sales." : form === saleForm && form.elements.mode.value === "member" && state.capabilities.memberRosinPrice !== MEMBER_PRICE && !ownPending ? "Refresh to load the $300 member price before saving." : savedPending && !ownPending ? "Check the unfinished rosin entry before starting another." : "");
+        hint.textContent = message; hint.hidden = !message;
+      });
+    }
+    function render() {
+      if (!getState().accessCode) { availability(); return; }
+      restoreFields(); renderChoices(); updatePreviews(); availability();
+      if (savedPending && !saving) feedback(pendingForm(), "A previous save is unconfirmed. Check it below; the same entry will be retried safely.", "pending");
+    }
+    function timestamp(form) { if (!form.dataset.dateEdited) form.elements.date.value = nowInput(); return form.elements.date.value; }
+    function newRecord(form) {
+      const f = form.elements, count = integer(f.quantity.value);
+      if (!count || form === pressForm && !f.strain.value) throw Error("Enter a whole number of rosin and choose a strain when pressing.");
+      const record = { timestamp: timestamp(form), quantity:count, requestId:crypto.randomUUID() };
+      if (f.strain.value) record.strain = f.strain.value;
+      if (form === pressForm) {
+        if (count > pressCapacity(record.strain, f.grower.value)) throw Error("There are not enough raw bags from eligible growers. Refresh and review the quantity.");
+        if (f.grower.value) record.grower = f.grower.value;
+      } else {
+        if (!(getState().members || []).includes(f.seller.value)) throw Error("Choose a current member.");
+        if (count > readyCount(record.strain)) throw Error("There is not enough finished rosin. Press more stock first.");
+        record.memberPurchase = f.mode.value === "member";
+        if (record.memberPurchase && getState().capabilities.memberRosinPrice !== MEMBER_PRICE) throw Error("Refresh to load the member price before saving.");
+        record.unitPrice = record.memberPurchase ? MEMBER_PRICE : Number(f.unitPrice.value);
+        if (validMoney(record.unitPrice, count) === null) throw Error("Enter a positive price with no more than two decimal places.");
+        record.seller = f.seller.value; record.reference = f.reference.value.trim();
+        const preferred = $$("[data-rosin-preferred]:checked", form).map(node => node.value);
+        if (preferred.length) record.preferredGrowers = preferred;
+      }
+      if (!Number.isFinite(Date.parse(record.timestamp))) throw Error("Enter a valid date and time.");
+      return record;
+    }
+    function receipt(record, data) {
+      const rows = (data.sales || []).filter(row => !row.deletedAt && row.product === "rosin" && row.requestId === record.requestId);
+      const sum = field => rows.reduce((total, row) => total + Math.round(Number(row[field] || 0)*100), 0)/100;
+      const node = $("[data-rosin-receipt]");
+      if (!rows.length) { node.innerHTML = '<h3>Previous entry checked</h3><p>This entry has no active sales. Check History before entering it again.</p>'; node.hidden = false; return; }
+      const growers = new Map(); rows.forEach(row => growers.set(row.grower, (growers.get(row.grower) || 0) + Math.round(Number(row.growerPayout || 0)*100)));
+      const units = rows.reduce((total,row) => total + Number(row.quantity || 0),0), members = Array.from(new Set(rows.map(row => row.seller)));
+      node.innerHTML = '<h3>Rosin entry saved</h3><p>' + esc(units + ' rosin recorded' + (units !== record.quantity ? ' after corrections' : '')) + '</p><p class="receipt-transfer">Send <strong>' + money.format(sum("gross")) + '</strong> to <strong>Clown of Chaos</strong> · Friends Cash <strong>21284082</strong></p><details class="form-details"><summary>See payout breakdown</summary><dl>' + Array.from(growers, ([name, cents]) => '<div><dt>' + esc(name) + ' · grower</dt><dd>' + money.format(cents/100) + '</dd></div>').join("") + '<div><dt>' + esc(members.join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div><div><dt>Gang share before supplies</dt><dd>' + money.format(sum("gangPayout")+sum("supplyDeduction")) + '</dd></div></dl></details>' + (rows.every(row => row.memberPurchase) ? '<p>Your personal resale profit is yours to keep.</p>' : '');
+      node.hidden = false;
+    }
+    async function submit(form) {
+      if (saving || !canWrite() || !getState().capabilities?.rosin || storageError) return;
+      if (savedPending && pendingForm() !== form) return;
+      try { if (!savedPending) persistPending({action:form === pressForm ? "pressRosin" : "addRosinSale", record:newRecord(form)}); }
+      catch (error) { feedback(form,error.message); return; }
+      const operation = savedPending, currentGeneration = generation;
+      saving = true; availability();
+      let result;
+      const ok = await mutateWith(async () => {
+        try { result = await request(operation.action, {record:operation.record}); return result; }
+        catch (error) {
+          if (currentGeneration === generation && !error.unconfirmedSave && !/access code denied|session has ended/i.test(error.message)) clearPending();
+          throw error;
+        }
+      }, operation.action === "pressRosin" ? "Saved pressed rosin. Finished stock is ready to sell." : "Saved rosin entry. Stock and payouts are updated.", form);
+      if (currentGeneration !== generation) return;
+      saving = false;
+      if (ok && clearPending()) {
+        form.elements.quantity.value = "";
+        if (form.elements.reference) form.elements.reference.value = "";
+        delete form.dataset.dateEdited; form.elements.date.value = nowInput();
+        form.dataset.quantityEdited = "true";
+        $$("details", form).forEach(node => { node.open = false; });
+        if (form === saleForm) {
+          form.elements.mode.value = "customer"; form.elements.unitPrice.value = customerPrice;
+          receipt(operation.record, result.data);
+        }
+      }
+      render();
+    }
+    forms.forEach(form => {
+      form.elements.date.value = nowInput();
+      form.addEventListener("submit", event => { event.preventDefault(); submit(form); });
+      form.addEventListener("input", event => {
+        if (savedPending || saving) return;
+        if (event.target.name === "date") form.dataset.dateEdited = "true";
+        if (event.target.name === "quantity") form.dataset.quantityEdited = "true";
+        if (form === saleForm && event.target.name === "unitPrice" && form.elements.mode.value === "customer") customerPrice = event.target.value;
+        if ($("[data-form-feedback]", form).dataset.kind === "success") feedback(form, "");
+        if (form === saleForm) $("[data-rosin-receipt]").hidden = true;
+        updatePreviews(); availability();
+      });
+      form.addEventListener("invalid", event => { const details = event.target.closest("details"); if (details) details.open = true; }, true);
+      form.addEventListener("change", event => {
+        if (savedPending || saving) return;
+        if (form === saleForm && event.target.name === "mode") form.elements.unitPrice.value = form.elements.mode.value === "member" ? String(MEMBER_PRICE) : customerPrice;
+        if (form === pressForm && ["strain","grower"].includes(event.target.name)) delete form.dataset.quantityEdited;
+        if (form === saleForm && event.target.name === "strain") $$("[data-rosin-preferred]", form).forEach(node => { node.checked = false; });
+        render();
+      });
+    });
+    $("[data-rosin-use-all]").addEventListener("click", () => { if (savedPending || saving) return; delete pressForm.dataset.quantityEdited; render(); });
+    $("[data-rosin-ten]").addEventListener("click", () => { if (savedPending || saving) return; saleForm.elements.quantity.value = "10"; updatePreviews(); availability(); });
+    function reset() {
+      generation++; saving = false; lastHomeMember = ""; customerPrice = String(CUSTOMER_PRICE);
+      forms.forEach(form => { form.reset(); delete form.dataset.quantityEdited; delete form.dataset.dateEdited; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
+      $("[data-rosin-growers]").replaceChildren(); $("[data-rosin-receipt]").replaceChildren(); $("[data-rosin-receipt]").hidden = true;
+      $("[data-rosin-press-preview]").textContent = ""; $("[data-rosin-sale-stock]").textContent = "";
+      for (const name of ["gross","grower","seller","gang"]) $("[data-rosin-" + name + "]").textContent = money.format(0);
+      availability();
+    }
+    function pressStock(grower, strain, maxUnits) {
+      if (savedPending || saving || !getState().accessCode || maxUnits === 0) return;
+      render(); pressForm.elements.strain.value = strain || ""; renderChoices(); pressForm.elements.grower.value = grower || "";
+      const available = pressCapacity(pressForm.elements.strain.value, pressForm.elements.grower.value);
+      pressForm.elements.quantity.value = (maxUnits === undefined ? available : Math.min(available, integer(maxUnits))) || "";
+      pressForm.dataset.quantityEdited = "true"; render(); pressForm.scrollIntoView({behavior:"instant",block:"start"}); pressForm.elements.quantity.focus();
+    }
+    return { render, reset, pressStock, pending:() => Boolean(savedPending || storageError) };
+  };
+})();

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261205.1">
+  <link rel="stylesheet" href="styles.css?v=20261205.2">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -24,7 +24,7 @@
   <nav class="app-nav" aria-label="Tracker sections">
     <button type="button" data-view="dashboard" aria-current="page"><b>Home</b></button>
     <button class="nav-entry" type="button" data-view="intake"><b>Grow</b></button>
-    <button class="nav-entry" type="button" data-view="sales"><b>Buy/Sell</b></button>
+    <button class="nav-entry" type="button" data-view="sales"><b>Sell</b></button>
     <button class="nav-entry" type="button" data-view="supplies"><b>Supplies</b></button>
     <button type="button" data-view="payouts"><b>Payouts</b></button>
     <details class="nav-more" data-more-nav>
@@ -61,8 +61,8 @@
         <p class="member-due" data-member-due hidden></p>
       </div>
       <div class="quick-actions" aria-label="Choose what to log">
-        <button class="quick-action quick-grow" type="button" data-go="intake"><strong>Log a grow</strong><span>Add harvested trimmings to stock.</span></button>
-        <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Buy / sell boxes</strong><span>Log a customer sale, a stock purchase, or boxes you kept.</span></button>
+        <button class="quick-action quick-grow" type="button" data-go="intake"><strong>Grow</strong><span>Add a harvest or press rosin.</span></button>
+        <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Sell rosin</strong><span>Log a customer sale or member purchase.</span></button>
         <button class="quick-action quick-supply" type="button" data-go="supplies"><strong>Log supplies</strong><span>Record a supply purchase.</span></button>
       </div>
       <aside class="wave-start" data-wave-start hidden>
@@ -91,14 +91,15 @@
       <article class="panel crew-panel" aria-labelledby="crew-title">
         <div class="panel-heading"><div><p class="eyebrow">THIS WAVE'S CREW</p><h2 id="crew-title">Current roster <span class="roster-count" data-roster-count>0</span></h2></div></div>
         <ul class="crew-list" id="crewRoster"></ul>
-        <div class="split-summary" aria-label="Normal sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Customer sales use the split above. Keep your own grow and both member shares go to you. Buy gang stock and the grower gets 70%, the gang 30%. Supplies come from the gang share. Every 15 trimmings makes one box.</p></div>
+        <div class="split-summary" aria-label="Customer rosin sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Customer rosin sales use the split above. Members pay $300 each: 70% to the grower, 30% to the gang, no commission. Supplies come from the gang share. One trimming makes 4 raw bags; 6 bags make 1 rosin.</p></div>
       </article>
     </section>
 
     <section class="view" data-view-panel="intake" aria-labelledby="intake-title" hidden>
-      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title">Log a grow.</h1><p>Log the full harvest, including any boxes you plan to buy for yourself.</p></div></div>
-      <div class="form-layout">
+      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title">Grow and press.</h1><p>Log your harvest, then press raw bags into finished rosin.</p></div></div>
+      <div class="form-layout rosin-intake-layout">
         <form class="panel tracker-form" id="growForm">
+          <h2>Log a grow</h2>
           <label><span>Grower</span><select name="grower" data-members required></select></label>
           <label><span>Strain</span><select name="strain" data-strains required></select></label>
           <label><span>Trimmings harvested</span><input name="trimmings" type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>
@@ -107,10 +108,22 @@
             <label><span>Reference value per box <i>optional</i></span><input name="price" type="number" inputmode="decimal" min="0" step="0.01" value="0"><small>The actual sale price is entered when stock is sold.</small></label>
             <label><span>Notes <i>optional</i></span><textarea name="notes" rows="2" placeholder="Batch or anything worth remembering"></textarea></label>
           </div></details>
-          <p class="entry-hint" data-grow-preview>15 trimmings make one box. Leftover trimmings stay in stock.</p>
+          <p class="entry-hint" data-grow-preview>One trimming makes 4 raw bags. Press 6 bags into 1 rosin.</p>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <button class="button primary full" type="submit">Save grow</button>
-          <button class="button secondary full" type="button" data-go="sales" data-after-grow hidden>Keep boxes from this grow</button>
+          <button class="button secondary full" type="button" data-go="intake" data-after-grow hidden>Press this harvest</button>
+        </form>
+        <form class="panel tracker-form rosin-form" id="rosinPressForm">
+          <h2>Press rosin</h2><p class="entry-hint">6 bags make 1 rosin. Leftover bags stay with their grower.</p>
+          <p class="entry-hint" data-rosin-connection hidden></p>
+          <label><span>Strain</span><select name="strain" required><option value="">Choose a strain</option></select></label>
+          <label><span>Grower <i>optional</i></span><select name="grower"><option value="">Use available growers</option></select><small>Each rosin stays with the grower who supplied its bags.</small></label>
+          <label><span>Rosin to press</span><input name="quantity" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label>
+          <button type="button" class="text-button rosin-use-all" data-rosin-use-all>Use all available bags</button>
+          <p class="entry-hint rosin-stock-hint" data-rosin-press-preview aria-live="polite"></p>
+          <details class="form-details"><summary>Date <span>optional</span></summary><div class="form-details-fields"><label><span>Date and time</span><input name="date" type="datetime-local" required></label></div></details>
+          <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
+          <button class="button primary full" type="submit">Save pressed rosin</button>
         </form>
       </div>
     </section>
@@ -137,7 +150,26 @@
       <article class="panel"><div class="panel-heading"><div><p class="eyebrow">PURCHASE HISTORY</p><h2>Supply ledger</h2></div></div><div id="supplyTable"></div></article>
     </section>
 
-    <section class="view" data-view-panel="sales" aria-labelledby="sales-title" hidden>
+    <section class="view" data-view-panel="sales" aria-labelledby="rosin-sales-title" hidden>
+      <div class="page-heading compact"><div><p class="eyebrow">FINISHED STOCK OUT</p><h1 id="rosin-sales-title">Sell rosin.</h1><p>Customer sales start at $500 each. Members pay $300 each.</p></div></div>
+      <div class="form-layout rosin-sale-layout">
+        <form class="panel tracker-form rosin-form" id="rosinSaleForm">
+          <p class="entry-hint" data-rosin-connection hidden></p>
+          <label><span>What happened?</span><select name="mode"><option value="customer">Sold to a customer</option><option value="member">Member purchase</option></select></label>
+          <label><span data-rosin-person-label>Seller</span><select name="seller" required><option value="">Choose a member</option></select></label>
+          <div class="field-grid two"><label><span>Rosin sold</span><input name="quantity" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label><label><span>Price per rosin</span><input name="unitPrice" type="number" min="0.01" step="0.01" inputmode="decimal" value="500" required></label></div>
+          <button class="button secondary rosin-ten" type="button" data-rosin-ten>10 rosin</button>
+          <details class="form-details"><summary>Choose stock <span>optional</span></summary><div class="form-details-fields"><label><span>Strain</span><select name="strain"><option value="">Any ready rosin</option></select></label><p class="entry-hint">Oldest finished stock is used first. Select growers to use their stock first.</p><div class="rosin-grower-options" data-rosin-growers></div></div></details>
+          <details class="form-details"><summary>Date and note <span>optional</span></summary><div class="form-details-fields"><label><span>Date and time</span><input name="date" type="datetime-local" required></label><label><span>Sale note <i>optional</i></span><input name="reference" maxlength="80" placeholder="Buyer or receipt note"></label></div></details>
+          <p class="entry-hint rosin-stock-hint" data-rosin-sale-stock aria-live="polite"></p>
+          <section class="payout-preview entry-preview" aria-label="Estimated rosin payment"><p class="eyebrow">CUSTOMER / MEMBER PAYS</p><h2 data-rosin-gross aria-live="polite">$0</h2><details class="form-details split-details"><summary>Estimated payout breakdown</summary><dl><dt>Growers · 70%</dt><dd data-rosin-grower>$0</dd><dt data-rosin-seller-label>Seller · 15%</dt><dd data-rosin-seller>$0</dd><dt data-rosin-gang-label>Gang share · 15%</dt><dd data-rosin-gang>$0</dd></dl><p class="entry-hint">Supply costs come from the gang share.</p></details><p class="entry-hint" data-rosin-member-note hidden>No seller commission. Your grower share still counts; personal resale profit is yours.</p></section>
+          <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
+          <div class="sale-receipt" data-rosin-receipt tabindex="-1" aria-live="polite" hidden></div>
+          <button class="button sale full" type="submit">Save rosin sale</button>
+        </form>
+      </div>
+      <div data-legacy-box-sale hidden inert>
+      <p class="legacy-sale-notice">Finish checking your previous box entry below before starting a new rosin entry.</p>
       <div class="page-heading compact"><div><p class="eyebrow">PRODUCT OUT</p><h1 id="sales-title">Sell to a customer</h1><p data-sale-help>Enter the price the customer paid. The tracker splits the payout.</p></div></div>
       <aside class="stock-notice" data-no-sale-stock hidden><p>There are no sale-ready boxes yet. Log at least 15 trimmings for a grower and strain before recording a sale.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></aside>
       <div class="form-layout sale-layout">
@@ -175,6 +207,7 @@
           <button class="button sale full" type="submit">Save sale</button>
         </form>
       </div>
+      </div>
     </section>
 
     <section class="view" data-view-panel="payouts" aria-labelledby="payouts-title" hidden>
@@ -186,7 +219,7 @@
     <section class="view" data-view-panel="ledger" aria-labelledby="ledger-title" hidden>
       <div class="page-heading compact"><div><p class="eyebrow">AUDIT TRAIL</p><h1 id="ledger-title">The ledger.</h1><p>Every grow, supply purchase, and sale in one searchable record.</p></div><div class="heading-actions"><button class="button secondary" type="button" data-export="ledger">Export ledger CSV</button></div></div>
       <article class="panel">
-        <div class="filters"><label><span class="sr-only">Search ledger</span><input type="search" id="ledgerSearch" placeholder="Search member, item, strain, or reference"></label><label><span class="sr-only">Filter ledger type</span><select id="ledgerType"><option value="all">All activity</option><option value="grow">Grows only</option><option value="supply">Supplies only</option><option value="sale">Sales only</option></select></label><label><span class="sr-only">Filter tracking week</span><select id="ledgerWeek"><option value="all">All weeks</option></select></label></div>
+        <div class="filters"><label><span class="sr-only">Search ledger</span><input type="search" id="ledgerSearch" placeholder="Search member, item, strain, or reference"></label><label><span class="sr-only">Filter ledger type</span><select id="ledgerType"><option value="all">All activity</option><option value="grow">Grows only</option><option value="press">Presses only</option><option value="supply">Supplies only</option><option value="sale">Sales only</option></select></label><label><span class="sr-only">Filter tracking week</span><select id="ledgerWeek"><option value="all">All weeks</option></select></label></div>
         <div id="ledgerTable"></div>
       </article>
     </section>
@@ -202,6 +235,7 @@
         <div class="panel-heading"><div><p class="eyebrow">FIX A MISTAKE</p><h2>Correct grows, sales, and payouts</h2><p>Edit or delete mistaken records, or reopen a payout marked paid by accident. Every change stays in the audit history.</p></div></div>
         <div class="correction-grid">
           <section aria-labelledby="manager-grows-title"><h3 id="manager-grows-title">Grow entries</h3><div id="managerGrowRecords"></div></section>
+          <section aria-labelledby="manager-presses-title"><h3 id="manager-presses-title">Pressed rosin</h3><div id="managerRosinPressRecords"></div></section>
           <section aria-labelledby="manager-sales-title"><h3 id="manager-sales-title">Sales</h3><div id="managerSaleRecords"></div></section>
           <section aria-labelledby="manager-supplies-title"><h3 id="manager-supplies-title">Supply reimbursements</h3><div id="managerSupplyRecords"></div></section>
         </div>
@@ -269,6 +303,7 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="app.js?v=20261205.1"></script>
+  <script src="rosin.js?v=20261205.2"></script>
+  <script src="app.js?v=20261205.2"></script>
 </body>
 </html>
