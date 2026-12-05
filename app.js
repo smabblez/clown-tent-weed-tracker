@@ -32,6 +32,9 @@
   let lastSyncServerGenerated = false;
   let busyControls = [];
   let busyNoticeTimer;
+  const MAX_PAYOUT_ITEMS = 500;
+  let displayedPayoutItems = [];
+  let displayedPayoutGroups = new Map();
 
   function clearSnapshot() {
     try { sessionStorage.removeItem(SNAPSHOT_KEY); } catch (_) {}
@@ -89,7 +92,7 @@
     refresh.textContent = kind === "error" ? "Retry" : "Refresh now";
   }
   function updateSaveAvailability() {
-    $$(".tracker-form button[type=submit], [data-action=settle-selected], [data-action=rollover-week]").forEach(function (button) {
+    $$(".tracker-form button[type=submit], [data-action=settle-selected], [data-pay-member], [data-action=rollover-week]").forEach(function (button) {
       button.disabled = state.busy || !snapshotConfirmed;
     });
     if (!state.busy && snapshotConfirmed) updatePayoutSelection();
@@ -570,48 +573,135 @@
   }
   function saleKind(sale) { if (isOwnSale(sale)) return "Kept own grow"; return sale.mixedPurchase ? "Sale / member purchase" : sale.memberPurchase === true ? "Member purchase" : "Sale"; }
   function hasUnpaidShare(sale, role) { return num(sale[role + "Payout"]) > 0 && !sale[role + "PaidAt"]; }
-  function queueActions(sale) {
-    if (!state.adminCode) return "";
-    const checks = [];
-    if (hasUnpaidShare(sale, "grower")) {
-      checks.push('<label class="payout-option"><input type="checkbox" data-payout-select data-id="' + esc(sale.id) + '" data-role="grower" aria-label="Select grower payout for ' + esc(sale.grower) + '"><span>Grower - ' + money.format(sale.growerPayout) + '</span></label>');
-    }
-    if (hasUnpaidShare(sale, "seller")) {
-      checks.push('<label class="payout-option"><input type="checkbox" data-payout-select data-id="' + esc(sale.id) + '" data-role="seller" aria-label="Select seller payout for ' + esc(sale.seller) + '"><span>Seller - ' + money.format(sale.sellerPayout) + '</span></label>');
-    }
-    return '<div class="queue-actions"><div class="payout-options">' + checks.join("") + "</div></div>";
-  }
-  function supplyQueueActions(supply) {
-    if (!state.adminCode || supply.paidAt) return "";
-    const amount = num(supply.total || num(supply.quantity) * num(supply.unitCost));
-    return '<div class="queue-actions"><div class="payout-options"><label class="payout-option"><input type="checkbox" data-payout-select data-id="' + esc(supply.id) + '" data-role="supply" aria-label="Select supply reimbursement for ' + esc(supply.buyer) + '"><span>Reimburse - ' + money.format(amount) + '</span></label></div></div>';
-  }
   function selectedPayouts() {
     return $$('[data-payout-select]:checked').map(function (input) {
       return { id: input.dataset.id, role: input.dataset.role };
     });
   }
+  function openPayoutItems() {
+    const items = [];
+    const seen = new Set();
+    const add = function (row, role, member, amount, label) {
+      const amountCents = Math.round(num(amount) * 100);
+      const key = JSON.stringify([String(row.id), role]);
+      if (row.deletedAt || amountCents <= 0 || seen.has(key)) return;
+      seen.add(key);
+      items.push({ id: String(row.id), role: role, member: String(member), amount: amountCents / 100, amountCents: amountCents, timestamp: row.timestamp, label: label });
+    };
+    state.sales.forEach(function (sale) {
+      const label = quantity(sale.boxes, "box", "boxes") + " · " + sale.strain + " · " + saleKind(sale);
+      if (hasUnpaidShare(sale, "grower")) add(sale, "grower", sale.grower, sale.growerPayout, label);
+      if (hasUnpaidShare(sale, "seller")) add(sale, "seller", sale.seller, sale.sellerPayout, label);
+    });
+    state.supplies.forEach(function (supply) {
+      if (!supply.paidAt) add(supply, "supply", supply.buyer, supply.total || num(supply.quantity) * num(supply.unitCost), supply.item + " · reimbursement");
+    });
+    return items.sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp) || a.id.localeCompare(b.id) || a.role.localeCompare(b.role); });
+  }
+  function memberPayoutGroups(items = openPayoutItems()) {
+    const people = new Map();
+    items.forEach(function (item) {
+      const person = people.get(item.member) || { name: item.member, growerCents: 0, sellerCents: 0, suppliesCents: 0, totalCents: 0, items: [] };
+      const key = item.role === "supply" ? "suppliesCents" : item.role + "Cents";
+      person[key] += item.amountCents;
+      person.totalCents += item.amountCents;
+      person.items.push(item);
+      people.set(item.member, person);
+    });
+    return Array.from(people.values()).map(function (person) {
+      return { name: person.name, grower: person.growerCents / 100, seller: person.sellerCents / 100, supplies: person.suppliesCents / 100, total: person.totalCents / 100, totalCents: person.totalCents, items: person.items };
+    }).sort(function (a, b) { return b.totalCents - a.totalCents || a.name.localeCompare(b.name); });
+  }
+  function payoutSelectionSummary(items, openItems = openPayoutItems()) {
+    const available = new Map(openItems.map(function (item) { return [JSON.stringify([item.id, item.role]), item]; }));
+    const seen = new Set();
+    const selected = [];
+    let totalCents = 0;
+    items.forEach(function (item) {
+      const key = JSON.stringify([String(item.id), item.role]);
+      const entry = available.get(key);
+      if (!entry || seen.has(key)) return;
+      seen.add(key);
+      totalCents += entry.amountCents;
+      selected.push({ id: entry.id, role: entry.role, expectedMember: entry.member, expectedAmount: entry.amountCents / 100 });
+    });
+    return { items: selected, total: totalCents / 100, totalCents: totalCents, count: selected.length };
+  }
+  function canMarkPayouts() {
+    return Boolean(state.adminCode && snapshotConfirmed && !state.busy && state.capabilities && state.capabilities.payoutGuards);
+  }
+  async function markPayoutItemsPaid(items, member) {
+    if (!canMarkPayouts()) {
+      if (!state.busy) toast(state.adminCode ? "Refresh before marking payouts paid." : "Unlock Manager to mark payouts paid.");
+      return false;
+    }
+    // Confirm and send the same displayed entries, owners, and cent amounts.
+    const selection = payoutSelectionSummary(items, displayedPayoutItems);
+    if (!selection.count) return false;
+    if (selection.count > MAX_PAYOUT_ITEMS) { toast("Select up to 500 entries at a time in Breakdown."); return false; }
+    const destination = member ? " to " + member : " in selected payouts";
+    if (!confirm("Record " + money.format(selection.total) + destination + " as paid for " + quantity(selection.count, "entry", "entries") + "? Only mark this after paying them. This updates the ledger; it does not send money.")) return false;
+    return mutateWith(function () { return request("settlePayouts", { items: selection.items }); }, member ? member + "'s payouts marked paid." : "Selected payouts marked paid.");
+  }
+  async function markMemberPaid(name) {
+    const person = displayedPayoutGroups.get(name);
+    return person ? markPayoutItemsPaid(person.items, person.name) : false;
+  }
+  async function markSelectedPaid() { return markPayoutItemsPaid(selectedPayouts()); }
   function updatePayoutSelection() {
-    const selected = selectedPayouts();
-    const total = selected.reduce(function (sum, item) {
-      const sale = state.sales.find(function (row) { return String(row.id) === String(item.id); });
-      if (sale) return sum + num(item.role === "grower" ? sale.growerPayout : sale.sellerPayout);
-      const supply = state.supplies.find(function (row) { return String(row.id) === String(item.id); });
-      return sum + (supply ? num(supply.total || num(supply.quantity) * num(supply.unitCost)) : 0);
-    }, 0);
+    const selection = payoutSelectionSummary(selectedPayouts(), displayedPayoutItems);
     const button = $('[data-action="settle-selected"]');
     const status = $("[data-payout-selection]");
     const all = $$('[data-payout-select]');
     const selectAll = $("[data-select-all-payouts]");
     if (button) {
-      button.disabled = !selected.length || state.busy || !snapshotConfirmed;
-      button.textContent = selected.length ? "Pay selected - " + money.format(total) : "Pay selected";
+      button.disabled = !selection.count || selection.count > MAX_PAYOUT_ITEMS || !canMarkPayouts();
+      button.textContent = selection.count ? "Mark selected paid · " + money.format(selection.total) : "Mark selected paid";
     }
-    if (status) status.textContent = selected.length ? selected.length + " share" + (selected.length === 1 ? "" : "s") + " selected" : "Select any unpaid shares";
+    if (status) status.textContent = selection.count ? quantity(selection.count, "entry", "entries") + " · " + money.format(selection.total) + " selected" + (selection.count > MAX_PAYOUT_ITEMS ? ". Select up to 500 at a time." : "") : "No entries selected";
+    const checked = all.filter(function (input) { return input.checked; }).length;
     if (selectAll) {
-      selectAll.checked = Boolean(all.length && selected.length === all.length);
-      selectAll.indeterminate = Boolean(selected.length && selected.length < all.length);
+      selectAll.checked = Boolean(all.length && checked === all.length);
+      selectAll.indeterminate = Boolean(checked && checked < all.length);
     }
+    $$('[data-select-member]').forEach(function (input) {
+      const own = all.filter(function (entry) { return entry.dataset.payoutMember === input.dataset.selectMember; });
+      const chosen = own.filter(function (entry) { return entry.checked; }).length;
+      input.checked = Boolean(own.length && chosen === own.length);
+      input.indeterminate = Boolean(chosen && chosen < own.length);
+    });
+    $$('[data-pay-member]').forEach(function (button) {
+      const person = displayedPayoutGroups.get(button.dataset.payMember);
+      button.disabled = !canMarkPayouts() || !person || !person.items.length || person.items.length > MAX_PAYOUT_ITEMS;
+    });
+  }
+  function renderManagerPayoutQueue() {
+    displayedPayoutItems = [];
+    displayedPayoutGroups = new Map();
+    const holder = $("#managerPayoutQueue");
+    if (!state.adminCode) { holder.innerHTML = empty("Unlock Manager to record payments."); return; }
+    displayedPayoutItems = openPayoutItems();
+    const people = memberPayoutGroups(displayedPayoutItems);
+    displayedPayoutGroups = new Map(people.map(function (person) { return [person.name, person]; }));
+    if (!people.length) { holder.innerHTML = empty("No unpaid sales or supply reimbursements."); return; }
+    const total = people.reduce(function (sum, person) { return sum + person.totalCents; }, 0) / 100;
+    const support = state.capabilities && state.capabilities.payoutGuards;
+    const notice = support ? "" : '<p class="payout-refresh-note">Refresh to enable marking these payouts paid. <button class="text-button" type="button" data-action="refresh">Refresh</button></p>';
+    holder.innerHTML = '<div class="manager-payout-overview"><div><span>Total owed</span><strong>' + money.format(total) + '</strong></div><p>' + quantity(people.length, "member", "members") + ' owed · includes previous weeks</p></div>' + notice +
+      '<div class="bulk-payout-bar manager-payout-tools"><label class="bulk-select"><input type="checkbox" data-select-all-payouts><span>Select everyone</span></label><span class="selection-status" data-payout-selection role="status" aria-live="polite">No entries selected</span><button class="button primary" type="button" data-action="settle-selected" disabled>Mark selected paid</button></div>' +
+      '<div class="manager-payout-list">' + people.map(function (person) {
+        const name = esc(person.name);
+        const rows = person.items.map(function (item) {
+          const role = item.role === "supply" ? "Supplies" : item.role === "grower" ? "Grower" : "Seller";
+          return '<label class="manager-payout-entry"><input type="checkbox" data-payout-select data-id="' + esc(item.id) + '" data-role="' + item.role + '" data-payout-member="' + name + '"><span><b>' + role + ' · ' + esc(item.label) + '</b><small>' + esc(formatDate(item.timestamp)) + '</small></span><strong>' + money.format(item.amount) + '</strong></label>';
+        }).join("");
+        return '<article class="manager-member-payout"><div class="manager-member-heading"><label class="manager-member-select"><input type="checkbox" data-select-member="' + name + '" aria-label="Select all payouts for ' + name + '"><span>' + name + '</span></label><div class="manager-member-total"><small>Total owed</small><strong>' + money.format(person.total) + '</strong></div></div>' +
+          '<dl class="manager-payout-split"><div><dt>Grower</dt><dd>' + money.format(person.grower) + '</dd></div><div><dt>Seller</dt><dd>' + money.format(person.seller) + '</dd></div><div><dt>Supplies</dt><dd>' + money.format(person.supplies) + '</dd></div></dl>' +
+          '<button class="button primary manager-mark-paid" type="button" data-pay-member="' + name + '" aria-label="Mark ' + name + "'s " + money.format(person.total) + ' as paid" disabled>Mark paid · ' + money.format(person.total) + '</button>' +
+          (person.items.length > MAX_PAYOUT_ITEMS ? '<p class="payout-limit-note">More than 500 entries. Select up to 500 in Breakdown.</p>' : "") +
+          '<details class="manager-payout-breakdown"><summary>Breakdown · ' + quantity(person.items.length, "entry", "entries") + '</summary><div class="manager-entry-list">' + rows + '</div></details></article>';
+      }).join("") + '</div>';
+    updatePayoutSelection();
   }
   function renderPayouts() {
     const summary = payoutSummary();
@@ -628,38 +718,7 @@
     $("#memberPayouts").innerHTML = statements.length ? '<div class="member-payout-cards">' + statements.map(function (row) {
       return '<article class="member-payout-card"><div><h3>' + esc(row.name) + '</h3><span>' + (row.due > 0 ? 'Still owed' : 'Paid in full') + '</span></div><strong>' + money.format(row.due) + '</strong><details><summary>Breakdown</summary><dl><div><dt>Sales earned</dt><dd>' + money.format(row.earned) + '</dd></div><div><dt>Supply purchases</dt><dd>' + money.format(row.supplies) + '</dd></div><div><dt>Already paid</dt><dd>' + money.format(row.paid) + '</dd></div></dl></details></article>';
     }).join("") + '</div>' : empty("No payouts owed.");
-    const unsettled = state.sales.filter(function (sale) { return hasUnpaidShare(sale, "grower") || hasUnpaidShare(sale, "seller"); }).sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); });
-    const unsettledSupplies = state.supplies.filter(function (supply) { return !supply.paidAt; }).sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); });
-    const hasUnsettled = unsettled.length || unsettledSupplies.length;
-    const payoutTools = hasUnsettled && state.adminCode ? '<div class="bulk-payout-bar"><label class="bulk-select"><input type="checkbox" data-select-all-payouts><span>Select all open shares and reimbursements</span></label><span class="selection-status" data-payout-selection>Select any unpaid payouts</span><button class="button primary" type="button" data-action="settle-selected" disabled>Pay selected</button></div>' : "";
-    $("#managerPayoutQueue").innerHTML = unsettled.length ? payoutTools + table(
-      ["Sale", "Grower share", "Seller share", "Settle"],
-      unsettled.map(function (sale) {
-        return [
-          "<strong>" + esc(sale.strain) + "</strong><small>" + esc(formatDate(sale.timestamp)) + " - " + quantity(sale.boxes, "box", "boxes") + "</small>",
-          sale.growerPaidAt ? '<span class="paid">Paid ' + esc(sale.grower) + "</span>" : esc(sale.grower) + " - " + money.format(sale.growerPayout),
-          num(sale.sellerPayout) <= 0 ? "No commission" : sale.sellerPaidAt ? '<span class="paid">Paid ' + esc(sale.seller) + "</span>" : esc(sale.seller) + " - " + money.format(sale.sellerPayout),
-          { value: queueActions(sale), raw: true, num: true }
-        ];
-      })
-    ) : empty("No unsettled sales.");
-    if (unsettledSupplies.length) {
-      const supplyQueue = '<h3 class="queue-subheading">Supply reimbursements</h3>' + table(
-        ["Purchase", "Bought by", "Amount", "Settle"],
-        unsettledSupplies.map(function (supply) {
-          return [
-            "<strong>" + esc(supply.item) + "</strong><small>" + esc(formatDate(supply.timestamp)) + " - " + quantity(supply.quantity, "item", "items") + "</small>",
-            esc(supply.buyer),
-            { value: money.format(num(supply.total || num(supply.quantity) * num(supply.unitCost))), num: true },
-            { value: supplyQueueActions(supply), raw: true, num: true }
-          ];
-        })
-      );
-      $("#managerPayoutQueue").innerHTML = (unsettled.length ? $("#managerPayoutQueue").innerHTML : payoutTools) + supplyQueue;
-    } else if (!unsettled.length) {
-      $("#managerPayoutQueue").innerHTML = empty("No unpaid sales or supply reimbursements.");
-    }
-    updatePayoutSelection();
+    renderManagerPayoutQueue();
   }
   function renderLedger() {
     const query = $("#ledgerSearch").value.trim().toLowerCase();
@@ -1564,17 +1623,19 @@
         await mutate("rolloverWeek", { label: label }, "New tracking week started. Stock, supply costs, and balances carried forward.");
       }
     }
-    if (action === "settle-selected" && state.adminCode) {
-      const items = selectedPayouts();
-      if (items.length && confirm("Mark " + items.length + " selected payout" + (items.length === 1 ? "" : "s") + " as paid? The ledger rows will stay unchanged.")) {
-        await mutateWith(function () {
-          return request("settlePayouts", { items: items });
-        }, "Selected payouts marked paid.");
-      }
-    }
+    if (action === "settle-selected") await markSelectedPaid();
+    const payMember = event.target.closest("[data-pay-member]");
+    if (payMember) await markMemberPaid(payMember.dataset.payMember);
     const selectAllPayouts = event.target.closest("[data-select-all-payouts]");
     if (selectAllPayouts) {
       $$('[data-payout-select]').forEach(function (input) { input.checked = selectAllPayouts.checked; });
+      updatePayoutSelection();
+    }
+    const selectMember = event.target.closest("[data-select-member]");
+    if (selectMember) {
+      $$('[data-payout-select]').forEach(function (input) {
+        if (input.dataset.payoutMember === selectMember.dataset.selectMember) input.checked = selectMember.checked;
+      });
       updatePayoutSelection();
     }
     if (event.target.closest("[data-payout-select]")) updatePayoutSelection();
