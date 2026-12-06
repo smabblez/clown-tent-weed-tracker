@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261205.4">
+  <link rel="stylesheet" href="styles.css?v=20261205.5">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -23,7 +23,7 @@
 
   <nav class="app-nav" aria-label="Tracker sections">
     <button type="button" data-view="dashboard" aria-current="page"><b>Home</b></button>
-    <button class="nav-entry" type="button" data-view="intake"><b>Grow</b></button>
+    <button class="nav-entry" type="button" data-view="intake"><b>Grow/Press</b></button>
     <button class="nav-entry" type="button" data-view="sales"><b>Sell</b></button>
     <button class="nav-entry" type="button" data-view="supplies"><b>Supplies</b></button>
     <button type="button" data-view="payouts"><b>Payouts</b></button>
@@ -57,7 +57,7 @@
         <p class="member-due" data-member-due hidden></p>
       </div>
       <div class="quick-actions" aria-label="Choose what to log">
-        <button class="quick-action quick-grow" type="button" data-go="intake"><strong>Grow</strong><span>Harvest or press</span></button>
+        <button class="quick-action quick-grow" type="button" data-go="intake"><strong>Grow/Press</strong><span>Trimmings or rosin</span></button>
         <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Sell</strong><span>Rosin or boxes</span></button>
         <button class="quick-action quick-supply" type="button" data-go="supplies"><strong>Supplies</strong><span>Record costs</span></button>
       </div>
@@ -96,8 +96,8 @@
     </section>
 
     <section class="view" data-view-panel="intake" aria-labelledby="intake-title" hidden>
-      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title">Grow.</h1></div></div>
-      <div class="grow-mode-switch" role="group" aria-label="Grow activity">
+      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title">Grow/Press</h1></div></div>
+      <div class="grow-mode-switch" role="group" aria-label="Grow or press activity">
         <button type="button" data-grow-mode="harvest" aria-controls="growForm" aria-pressed="true">Harvest</button>
         <button type="button" data-grow-mode="press" aria-controls="rosinPressForm" aria-pressed="false">Press rosin</button>
       </div>
