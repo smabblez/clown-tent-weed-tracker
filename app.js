@@ -27,6 +27,7 @@
   const entryDefaults = { members: {}, growStrain: "", saleStrain: "", salePrices: new Map() };
   const SNAPSHOT_KEY = "ct_snapshot_v1";
   let rosinTracker;
+  let growMode = "harvest";
   const SNAPSHOT_MAX_AGE = 12 * 60 * 60 * 1000;
   let hasSnapshot = false;
   let snapshotConfirmed = false;
@@ -101,6 +102,37 @@
     if (!state.busy && snapshotConfirmed) updatePayoutSelection();
     updateSaleProduct();
     rosinTracker?.render();
+    updateGrowMode();
+  }
+  function growPressPending() {
+    const pending = rosinTracker?.pendingState?.();
+    return pending?.action === "pressRosin" || pending?.action === "unknown";
+  }
+  function updateGrowMode() {
+    const pending = rosinTracker?.pendingState?.();
+    const lockedToPress = growPressPending();
+    if (lockedToPress) growMode = "press";
+    const active = growMode;
+    const harvest = $("#growForm"), press = $("#rosinPressForm");
+    if (harvest) { harvest.hidden = active !== "harvest"; harvest.inert = active !== "harvest"; }
+    if (press) { press.hidden = active !== "press"; press.inert = active !== "press"; }
+    $$("[data-grow-mode]").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(button.dataset.growMode === active));
+      button.disabled = state.busy || lockedToPress;
+    });
+    const notice = $("[data-grow-pending]");
+    if (notice) {
+      notice.hidden = !lockedToPress;
+      notice.textContent = pending?.action === "unknown" ? "An unfinished entry could not be restored. Check History before adding another." : pending?.saving ? "Saving the press. Wait for confirmation." : "Check the previous press save before starting another entry.";
+    }
+    const shortcut = $("[data-after-grow]");
+    if (shortcut) shortcut.disabled = state.busy || !snapshotConfirmed || !!rosinTracker?.pending();
+  }
+  function chooseGrowMode(mode) {
+    if (!["harvest", "press"].includes(mode) || state.busy || growPressPending()) return false;
+    growMode = mode;
+    updateGrowMode();
+    return true;
   }
   function boxSalesAvailable() {
     const cap = state.capabilities || {};
@@ -130,10 +162,28 @@
     if (!pendingSale) $$(".sale-line", $("#saleLines")).forEach(function (line) {
       const price = $("[data-line-price]", line);
       if (!price.readOnly && price.dataset.suggested === "true") price.value = customerBoxPrice();
+      updateSaleLinePrice(line);
     });
   }
   function chooseSaleProduct(product) {
     if (!["rosin", "boxes"].includes(product) || state.busy || pendingSale || rosinTracker?.pending()) return false;
+    if (product !== saleProduct) {
+      const source = saleProduct === "boxes" ? $("#saleForm") : $("#rosinSaleForm");
+      const mode = (source.elements.entryKind || source.elements.mode).value === "member" ? "member" : "customer";
+      const seller = source.elements.seller.value;
+      if (product === "rosin") rosinTracker?.inheritSaleContext?.({ mode: mode, seller: seller });
+      else {
+        const target = $("#saleForm");
+        const rows = $$(".sale-line", $("#saleLines"));
+        const edited = target.dataset.draftEdited || target.dataset.dateEdited || target.reference.value || rows.length > 1 || rows.some(line => $("[data-line-boxes]", line).value || $("[data-line-price]", line).dataset.suggested === "false");
+        if (!edited) {
+          target.elements.entryKind.value = mode;
+          if (state.members.includes(seller)) { target.seller.value = seller; target.dataset.memberChosen = "true"; }
+          refreshSaleLines();
+          updateSalePreview();
+        }
+      }
+    }
     saleProduct = product;
     updateSaveAvailability();
     return true;
@@ -394,6 +444,7 @@
     sessionStorage.removeItem("ct_access");
     state.accessCode = "";
     rosinTracker?.reset();
+    growMode = "harvest";
     state.memberName = "";
     sessionStorage.removeItem("ct_member");
     clearEntryDefaults();
@@ -931,7 +982,7 @@
     $("[data-box-label]", line).textContent = memberPurchase ? "Boxes taken" : "Boxes sold";
     $("[data-price-label]", line).textContent = memberPurchase ? "Member price per box" : "Sale price per box";
     const price = $("[data-line-price]", line);
-    price.closest("label").hidden = memberPurchase;
+    $("[data-sale-price-details]", line).hidden = memberPurchase;
     const strain = $("[data-line-strain]", line).value;
     if (memberPurchase) {
       if (!price.readOnly) { price.dataset.normalPrice = price.value; price.dataset.normalStrain = strain; }
@@ -943,6 +994,15 @@
       delete price.dataset.normalPrice;
       delete price.dataset.normalStrain;
     }
+    updateSaleLinePrice(line);
+  }
+  function updateSaleLinePrice(line) {
+    const value = $("[data-line-price]", line).value;
+    const fixed = memberPurchaseActive() || ownGrowActive();
+    const custom = !fixed && String(value).trim() !== "" && num(value) !== customerBoxPrice();
+    $("[data-line-price-display]", line).textContent = String(value).trim() !== "" && Number.isFinite(Number(value))
+      ? money.format(Number(value)) + " per box" + (memberPurchaseActive() ? " · no commission" : custom ? " · custom price" : "")
+      : "Enter a price per box";
   }
   function updateSalePurchaseMode() {
     const form = $("#saleForm");
@@ -955,13 +1015,12 @@
     ownOption.textContent = "Kept my own grow · previous entry only";
     const memberOption = form.elements.entryKind.querySelector('[value="member"]');
     memberOption.disabled = !pendingSale && (state.capabilities?.memberBoxPrice !== MEMBER_BOX_PRICE || state.capabilities.memberOwnBox !== true);
-    memberOption.textContent = memberOption.disabled ? "Member purchase · refresh to connect" : "Member purchase";
+    memberOption.textContent = memberOption.disabled ? "Member · refresh first" : "Member";
     $("#sales-title").textContent = "Boxes";
     $("[data-sale-help]").textContent = own ? "Use 60 of your own raw bags per box. Pay $2,000 and get $1,700 back in payouts: $300 final cost per box."
-      : active ? "Members pay $3,000 per box, including their own stock. No seller commission. Each box uses 60 raw bags."
-      : "One box uses 60 raw bags from the same grower and strain. Customer price starts at " + money.format(customerBoxPrice()) + ". Enter the actual price.";
+      : "Each box uses 60 raw bags from one grower and strain. Oldest stock is used first.";
     $("[data-box-member-hint]").hidden = !active || own;
-    $("[data-sale-person-label]").textContent = own ? "Who grew and kept the boxes?" : active ? "Who bought the boxes?" : "Who sold the boxes?";
+    $("[data-sale-person-label]").textContent = own ? "Grower" : active ? "Buyer" : "Seller";
     form.dataset.previousKind = form.elements.entryKind.value;
     $("[data-add-sale-line]").hidden = own;
     $("[data-dismiss-own]").hidden = !pendingSale?.ownGrow || !pendingSale.checkedMissing;
@@ -991,6 +1050,7 @@
     $$("#saleOptions [data-owner-field]").forEach(field => { if (!fields.has(field)) field.remove(); });
     rows.forEach(function (row, index) {
       $("legend", row).textContent = "Stock line " + (index + 1);
+      row.classList.toggle("single-sale-line", rows.length === 1);
       const strain = $("[data-line-strain]", row).value;
       const caption = rows.length === 1 ? "Whose boxes should sell first?" : "Growers for line " + (index + 1) + (strain ? " · " + strain : "");
       $("legend", row.growerField).textContent = caption;
@@ -1007,9 +1067,9 @@
     const key = ++saleLineSequence;
     line.className = "sale-line";
     line.innerHTML = '<legend>Strain</legend><div class="sale-line-heading"><button class="text-button" type="button" data-remove-sale-line>Remove</button></div>' +
-      '<label><span>Strain</span><select name="strain' + key + '" data-line-strain required></select></label>' +
-      '<div class="field-grid two"><label><span data-box-label>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label>' +
-      '<label><span data-price-label>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" placeholder="5000" required></label></div>';
+      '<div class="box-stock-fields"><label><span>Strain</span><select name="strain' + key + '" data-line-strain required></select></label>' +
+      '<label><span data-box-label>Boxes sold</span><input name="boxes' + key + '" data-line-boxes type="number" inputmode="numeric" min="1" step="1" placeholder="0" required></label></div>' +
+      '<div class="sale-rate"><p data-line-price-display aria-live="polite"></p><details class="custom-price" data-sale-price-details><summary>Change price</summary><label><span data-price-label>Sale price per box</span><input name="price' + key + '" data-line-price type="number" inputmode="decimal" min="0" step="0.01" required></label></details></div>';
     const field = document.createElement("fieldset");
     field.dataset.ownerField = "";
     field.innerHTML = '<legend></legend><small>Check any growers to use first. The rest comes from the oldest stock of this strain.</small><div data-grower-options></div>';
@@ -1020,6 +1080,7 @@
     $("[data-line-boxes]", line).value = value.boxes == null ? "" : value.boxes;
     $("[data-line-price]", line).value = value.unitPrice == null ? customerBoxPrice() : value.unitPrice;
     $("[data-line-price]", line).dataset.suggested = String(value.unitPrice == null || value.suggested === true);
+    if (value.unitPrice != null && num(value.unitPrice) !== customerBoxPrice() && !memberPurchaseActive() && !ownGrowActive()) $("[data-sale-price-details]", line).open = true;
     refreshSaleLine(line, value.strain || "", value.preferredGrowers || [value.preferredGrower || value.grower].filter(Boolean));
     setLinePurchaseMode(line, memberPurchaseActive() || ownGrowActive());
     updateSaleLineLabels();
@@ -1058,10 +1119,11 @@
   function refreshSaleLine(line, selectedStrain, selectedGrower) {
     const select = $("[data-line-strain]", line);
     const strain = selectedStrain === undefined ? select.value : selectedStrain;
-    const stock = saleStockTotals(stockForEntry());
+    const stock = new Map(Array.from(saleStockTotals(stockForEntry())).filter(entry => entry[1] > 0));
     select.innerHTML = '<option value="">Choose a strain</option>' + Array.from(stock).sort(function (a, b) { return a[0].localeCompare(b[0]); }).map(function (entry) { return '<option value="' + esc(entry[0]) + '">' + esc(entry[0]) + ' — ' + quantity(entry[1], "box", "boxes") + '</option>'; }).join("");
     if (strain && !stock.has(strain)) select.add(new Option(strain + " — no stock left", strain));
     select.value = strain;
+    if (!strain && stock.size === 1 && !pendingSale && !$("#saleForm").dataset.draftEdited && !$("[data-line-boxes]", line).value && $("[data-line-price]", line).dataset.suggested === "true") select.value = stock.keys().next().value;
     refreshGrowers(line, selectedGrower);
   }
   function refreshSaleLines() {
@@ -1212,8 +1274,8 @@
   function updateGrowPreview() {
     const count = Number($("#growForm").trimmings.value);
     const message = Number.isSafeInteger(count) && count > 0
-      ? quantity(count * 4, "raw bag", "raw bags") + " · enough to press " + number.format(Math.floor(count * 4 / 6)) + " rosin."
-      : "Each trimming adds 4 bags. Press 6 bags into 1 rosin.";
+      ? quantity(count * 4, "raw bag", "raw bags") + " from " + quantity(count, "trimming", "trimmings") + "."
+      : "1 trimming = 4 raw bags.";
     $("[data-grow-preview]").textContent = message;
   }
   function renderAll() {
@@ -1245,7 +1307,7 @@
     $("[data-active-week]").textContent = state.activeWeek ? state.activeWeek.label : "No active week";
     $("[data-manager-week]").textContent = state.activeWeek ? state.activeWeek.label : "No active week";
     const currentSales = state.sales.filter(function (sale) { return state.activeWeek && sale.weekId === state.activeWeek.id; });
-    $("[data-week-summary]").textContent = quantity(groupedSales(currentSales).length, "sale", "sales") + " this week. Stock and balances carry within this wave.";
+    $("[data-week-summary]").textContent = quantity(groupedSales(currentSales).length, "sale", "sales") + " this week.";
     const select = $("#ledgerWeek");
     const current = select.value;
     select.innerHTML = '<option value="all">All weeks</option>' + state.weeks.slice().reverse().map(function (week) {
@@ -1400,6 +1462,7 @@
     return { totals: totals, growers: growers };
   }
   function updateSalePreview() {
+    $$(".sale-line", $("#saleLines")).forEach(updateSaleLinePrice);
     const lines = pendingSale ? pendingSale.lines : saleLineValues();
     const memberPurchase = memberPurchaseActive();
     const own = ownGrowActive();
@@ -1527,6 +1590,7 @@
   });
   $("#growForm").addEventListener("submit", async function (event) {
     event.preventDefault();
+    if (state.busy || growPressPending()) return;
     const form = event.currentTarget;
     entryTimestamp(form);
     const data = Object.fromEntries(new FormData(form));
@@ -1679,12 +1743,25 @@
     }
     const productButton = event.target.closest("[data-sale-product]");
     if (productButton) { chooseSaleProduct(productButton.dataset.saleProduct); return; }
+    const growButton = event.target.closest("[data-grow-mode]");
+    if (growButton) { chooseGrowMode(growButton.dataset.growMode); return; }
+    const harvestShortcut = event.target.closest("[data-after-grow]");
+    if (harvestShortcut) {
+      if (state.busy) return;
+      if (rosinTracker?.pressStock(harvestShortcut.dataset.grower, harvestShortcut.dataset.strain, Number(harvestShortcut.dataset.pressQuantity))) {
+        growMode = "press";
+        updateGrowMode();
+        showView("intake");
+        $("#rosinPressForm").elements.quantity.focus();
+      } else {
+        if (growPressPending()) { updateGrowMode(); showView("intake"); }
+        toast("Refresh and check the stock or unfinished entry before pressing this harvest.");
+      }
+      return;
+    }
     const viewButton = event.target.closest("[data-view], [data-go]");
     if (viewButton) {
       showView(viewButton.dataset.view || viewButton.dataset.go);
-      if (viewButton.hasAttribute("data-after-grow") && !rosinTracker?.pending()) {
-        rosinTracker?.pressStock(viewButton.dataset.grower, viewButton.dataset.strain, Number(viewButton.dataset.pressQuantity));
-      }
     }
     const actionElement = event.target.closest("[data-action]");
     const action = actionElement && actionElement.dataset.action;
@@ -1872,11 +1949,16 @@
   $("#supplyForm").date.value = nowInput();
   $("#saleForm").date.value = nowInput();
   const initialView = location.hash.slice(1);
-  const requestedView = $$("[data-view]").some(function (button) { return button.dataset.view === initialView; }) ? initialView : "dashboard";
+  let requestedView = $$("[data-view]").some(function (button) { return button.dataset.view === initialView; }) ? initialView : "dashboard";
+  if (["dashboard", "intake", "sales"].includes(requestedView)) {
+    if (pendingSale) requestedView = "sales";
+    else if (growPressPending()) requestedView = "intake";
+    else if (rosinTracker.pending()) requestedView = "sales";
+  }
   if (requestedView === "manager" && !state.accessCode) {
     state.pendingView = "manager";
     showView("dashboard", false);
-  } else showView(requestedView, false);
+  } else showView(requestedView, Boolean(initialView && initialView !== requestedView));
   if (state.accessCode) {
     restoreSnapshot();
     loadData().catch(function () {});

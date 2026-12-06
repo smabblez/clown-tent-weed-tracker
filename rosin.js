@@ -70,7 +70,10 @@
       for (const name of ["quantity", "unitPrice", "reference"]) if (form.elements[name]) form.elements[name].value = r[name] === undefined ? "" : String(r[name]);
       form.elements.date.value = r.timestamp;
       form.dataset.dateEdited = "true";
-      if (form === saleForm) form.elements.mode.value = r.memberPurchase ? "member" : "customer";
+      if (form === saleForm) {
+        form.elements.mode.value = r.memberPurchase ? "member" : "customer";
+        if (!r.memberPurchase && Number(r.unitPrice) !== suggestedCustomerPrice()) $("[data-rosin-price-details]").open = true;
+      }
     }
     function renderChoices() {
       const state = getState(), pendingPress = savedPending?.action === "pressRosin" ? savedPending.record : null, pendingSale = savedPending?.action === "addRosinSale" ? savedPending.record : null;
@@ -94,7 +97,6 @@
     function updatePreviews() {
       const press = pressForm.elements, sale = saleForm.elements, capacity = pressCapacity(press.strain.value, press.grower.value), units = integer(press.quantity.value);
       if (!savedPending && !saleForm.dataset.customerPriceEdited) { customerPrice = String(suggestedCustomerPrice()); if (sale.mode.value === "customer") sale.unitPrice.value = customerPrice; }
-      const priceHelp = $("[data-rosin-price-help]"); if (priceHelp) priceHelp.textContent = "Customer price starts at " + money.format(suggestedCustomerPrice()) + " each. Members pay $300 each.";
       const rawRows = stock(press.strain.value).filter(row => !press.grower.value || row.grower === press.grower.value);
       const raw = rawRows.reduce((sum, row) => sum + Math.max(0, Number(row.bags) || 0), 0);
       const loose = rawRows.reduce((sum, row) => sum + Math.max(0, Number(row.bags) || 0) % 6, 0);
@@ -103,11 +105,13 @@
       sale.unitPrice.readOnly = member;
       if (member && !savedPending) sale.unitPrice.value = String(MEMBER_PRICE);
       const cents = validMoney(sale.unitPrice.value, count || 1);
+      $("[data-rosin-price-details]").hidden = member;
+      $("[data-rosin-price-display]").textContent = cents !== null ? money.format(cents / 100) + " per rosin" + (member ? " · no commission" : Number(sale.unitPrice.value) !== suggestedCustomerPrice() ? " · custom price" : "") : "Enter a price per rosin";
       $("[data-rosin-person-label]").textContent = member ? "Buyer" : "Seller";
       $("[data-rosin-member-note]").hidden = !member;
       $("[data-rosin-seller-label]").textContent = member ? "Seller commission · none" : "Seller · 15%";
       $("[data-rosin-gang-label]").textContent = member ? "Gang share · 30%" : "Gang share · 15%";
-      $("[data-rosin-sale-stock]").textContent = ready + " finished rosin available" + (sale.strain.value ? " · " + sale.strain.value : " · all strains") + "." + (!ready ? " Press raw bags before selling." : count > ready ? " Enter a smaller quantity or press more stock." : "");
+      $("[data-rosin-sale-stock]").textContent = ready + " ready" + (sale.strain.value ? " · " + sale.strain.value : "") + (!ready ? ". Press raw bags before selling." : count > ready ? ". Enter a smaller quantity or press more stock." : "");
       const gross = count && cents !== null ? count*cents : 0, grower = Math.round(gross*70/100), seller = member ? 0 : Math.round(gross*15/100);
       for (const [name, amount] of Object.entries({gross, grower, seller, gang:gross-grower-seller})) $("[data-rosin-" + name + "]").textContent = money.format(amount/100);
     }
@@ -192,18 +196,20 @@
         form.dataset.quantityEdited = "true";
         $$("details", form).forEach(node => { node.open = false; });
         if (form === saleForm) {
-          delete form.dataset.customerPriceEdited; customerPrice = String(suggestedCustomerPrice());
+          delete form.dataset.draftEdited; delete form.dataset.customerPriceEdited; customerPrice = String(suggestedCustomerPrice());
           form.elements.mode.value = "customer"; form.elements.unitPrice.value = customerPrice;
           receipt(operation.record, result.data);
         }
       }
       render();
+      if (savedPending || storageError) deps.onPendingChange?.();
     }
     forms.forEach(form => {
       form.elements.date.value = nowInput();
       form.addEventListener("submit", event => { event.preventDefault(); submit(form); });
       form.addEventListener("input", event => {
         if (savedPending || saving) return;
+        if (form === saleForm) form.dataset.draftEdited = "true";
         if (event.target.name === "date") form.dataset.dateEdited = "true";
         if (event.target.name === "quantity") form.dataset.quantityEdited = "true";
         if (form === saleForm && event.target.name === "unitPrice" && form.elements.mode.value === "customer") { customerPrice = event.target.value; form.dataset.customerPriceEdited = "true"; }
@@ -214,6 +220,7 @@
       form.addEventListener("invalid", event => { const details = event.target.closest("details"); if (details) details.open = true; }, true);
       form.addEventListener("change", event => {
         if (savedPending || saving) return;
+        if (form === saleForm) form.dataset.draftEdited = "true";
         if (form === saleForm && event.target.name === "mode") form.elements.unitPrice.value = form.elements.mode.value === "member" ? String(MEMBER_PRICE) : customerPrice;
         if (form === pressForm && ["strain","grower"].includes(event.target.name)) delete form.dataset.quantityEdited;
         if (form === saleForm && event.target.name === "strain") $$("[data-rosin-preferred]", form).forEach(node => { node.checked = false; });
@@ -221,22 +228,36 @@
       });
     });
     $("[data-rosin-use-all]").addEventListener("click", () => { if (savedPending || saving) return; delete pressForm.dataset.quantityEdited; render(); });
-    $("[data-rosin-ten]").addEventListener("click", () => { if (savedPending || saving) return; saleForm.elements.quantity.value = "10"; updatePreviews(); availability(); });
+    $("[data-rosin-ten]").addEventListener("click", () => { if (savedPending || saving) return; saleForm.dataset.draftEdited = "true"; saleForm.elements.quantity.value = "10"; updatePreviews(); availability(); });
     function reset() {
       generation++; saving = false; lastHomeMember = ""; customerPrice = String(suggestedCustomerPrice());
-      forms.forEach(form => { form.reset(); delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
+      forms.forEach(form => { form.reset(); delete form.dataset.draftEdited; delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
       $("[data-rosin-growers]").replaceChildren(); $("[data-rosin-receipt]").replaceChildren(); $("[data-rosin-receipt]").hidden = true;
       $("[data-rosin-press-preview]").textContent = ""; $("[data-rosin-sale-stock]").textContent = "";
       for (const name of ["gross","grower","seller","gang"]) $("[data-rosin-" + name + "]").textContent = money.format(0);
       availability();
     }
     function pressStock(grower, strain, maxUnits) {
-      if (savedPending || saving || !getState().accessCode || maxUnits === 0) return;
-      render(); pressForm.elements.strain.value = strain || ""; renderChoices(); pressForm.elements.grower.value = grower || "";
-      const available = pressCapacity(pressForm.elements.strain.value, pressForm.elements.grower.value);
+      if (savedPending || saving || storageError || getState().busy || !canWrite()) return false;
+      // A stale harvest shortcut must never fall back to another owner or strain.
+      if (!grower || !strain || !stock(strain).some(row => row.grower === grower && Number(row.bags) >= 6)) return false;
+      const available = pressCapacity(strain, grower);
+      if (!available || maxUnits !== undefined && !integer(maxUnits)) return false;
+      render(); pressForm.elements.strain.value = strain; renderChoices(); pressForm.elements.grower.value = grower;
       pressForm.elements.quantity.value = (maxUnits === undefined ? available : Math.min(available, integer(maxUnits))) || "";
-      pressForm.dataset.quantityEdited = "true"; render(); pressForm.scrollIntoView({behavior:"instant",block:"start"}); pressForm.elements.quantity.focus();
+      pressForm.dataset.quantityEdited = "true"; render();
+      return true;
     }
-    return { render, reset, pressStock, pending:() => Boolean(savedPending || storageError) };
+    function inheritSaleContext(context) {
+      if (savedPending || saving || storageError || saleForm.dataset.draftEdited || saleForm.dataset.customerPriceEdited || saleForm.dataset.dateEdited || saleForm.elements.quantity.value || saleForm.elements.reference.value || saleForm.elements.strain.value || $$("[data-rosin-preferred]:checked", saleForm).length) return false;
+      const state = getState();
+      saleForm.elements.mode.value = context.mode === "member" ? "member" : "customer";
+      if ((state.members || []).includes(context.seller)) saleForm.elements.seller.value = context.seller;
+      lastHomeMember = state.memberName || "";
+      saleForm.elements.unitPrice.value = context.mode === "member" ? String(MEMBER_PRICE) : customerPrice;
+      render();
+      return true;
+    }
+    return { render, reset, pressStock, inheritSaleContext, pending:() => Boolean(savedPending || storageError), pendingState:() => ({ action:savedPending?.action || (storageError ? "unknown" : ""), saving, blocked:Boolean(savedPending || storageError) }) };
   };
 })();
