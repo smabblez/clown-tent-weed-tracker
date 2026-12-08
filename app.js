@@ -23,6 +23,7 @@
   let saleProduct = pendingSale ? "boxes" : "rosin";
   let restoredPendingSale = false;
   let saleLineSequence = 0;
+  let boxStockMode = "auto", boxChosenGrowers = [];
   // Repeat-entry choices live only in this open tab, never in shared records.
   const entryDefaults = { members: {}, growStrain: "", saleStrain: "", salePrices: new Map() };
   const SNAPSHOT_KEY = "ct_snapshot_v1";
@@ -63,6 +64,7 @@
           !["strains", "grows", "supplies", "sales", "weeks", "saleStock", "corrections"].every(function (key) { return Array.isArray(saved.data[key]) && saved.data[key].every(function (row) { return row && typeof row === "object" && !Array.isArray(row); }); })) {
         clearSnapshot(); return false;
       }
+      if (saved.data.capabilities?.harvestStock === true && (!Array.isArray(saved.data.harvestStock) || !saved.data.harvestStock.every(row => row && typeof row.strain === "string" && Number.isSafeInteger(row.bags) && row.bags >= 0))) { clearSnapshot(); return false; }
       applyData(saved.data);
       lastSyncedAt = saved.savedAt;
       lastSyncServerGenerated = saved.serverGenerated === true;
@@ -108,14 +110,63 @@
     const pending = rosinTracker?.pendingState?.();
     return pending?.action === "pressRosin" || pending?.action === "unknown";
   }
+  function harvestStockEnabled() { return state.capabilities?.harvestStock === true; }
+  function harvestBoxEntry() { return pendingSale ? pendingSale.harvestStock === true : harvestStockEnabled(); }
+  function harvestInventory(growers) {
+    const strains = new Map();
+    const rows = growers === undefined ? state.harvestStock || [] : (state.harvestGrowerStock || []).filter(row => growers.includes(row.grower));
+    rows.forEach(function (row) {
+      if (row.strain && Number.isSafeInteger(Number(row.bags))) strains.set(row.strain, (strains.get(row.strain) || 0) + Math.max(0, Number(row.bags)));
+    });
+    return Array.from(strains, ([strain, bags]) => ({ strain: strain, bags: bags }));
+  }
+  function selectedBoxGrowers() {
+    if (!harvestBoxEntry() || !memberPurchaseActive()) return undefined;
+    if (pendingSale) { const names = Array.from(new Set(pendingSale.lines.flatMap(line => line.preferredGrowers || []))); return names.length ? names : undefined; }
+    if (boxStockMode === "my") return $("#saleForm").seller.value ? [$("#saleForm").seller.value] : [];
+    return boxStockMode === "choose" ? boxChosenGrowers.slice() : undefined;
+  }
+  function harvestBoxStock() { return harvestInventory(selectedBoxGrowers()).map(row => ({ strain: row.strain, boxes: Math.floor(row.bags / 60) })); }
+  function renderBoxStockChoice() {
+    const panel = $("[data-box-member-stock]");
+    if (!panel) return;
+    const visible = harvestBoxEntry() && memberPurchaseActive();
+    panel.hidden = !visible;
+    const selected = selectedBoxGrowers();
+    const mode = pendingSale ? selected ? "choose" : "auto" : boxStockMode;
+    $$("[data-box-stock-mode]").forEach(button => { button.setAttribute("aria-pressed", String(button.dataset.boxStockMode === mode)); button.disabled = !!pendingSale || state.busy; });
+    $("[data-box-stock-selection]").textContent = mode === "my" ? $("#saleForm").seller.value ? "Only " + $("#saleForm").seller.value + "’s harvest." : "Choose a buyer first." : mode === "choose" ? "Only checked growers will supply this purchase." : "Uses the oldest available harvest.";
+    const list = $("[data-box-member-growers]"); list.hidden = mode !== "choose" || !visible;
+    const growers = new Map();
+    (state.harvestGrowerStock || []).forEach(row => { if (row.bags > 0) growers.set(row.grower, (growers.get(row.grower) || 0) + num(row.bags)); });
+    (selected || []).forEach(name => { if (!growers.has(name)) growers.set(name, 0); });
+    list.innerHTML = Array.from(growers).sort((a,b) => a[0].localeCompare(b[0])).map(([name,bags]) => '<label><input type="checkbox" data-box-member-preferred value="' + esc(name) + '"' + ((selected || []).includes(name) ? ' checked' : '') + (pendingSale || state.busy ? ' disabled' : '') + '><span>' + esc(name) + '<small>' + quantity(bags,"bag","bags") + '</small></span></label>').join("") || '<p>No harvested stock available.</p>';
+  }
+  function chooseBoxStockMode(mode) {
+    if (!["auto", "my", "choose"].includes(mode) || state.busy || pendingSale || !harvestBoxEntry() || !memberPurchaseActive()) return false;
+    boxStockMode = mode; $("#saleForm").dataset.draftEdited = "true";
+    refreshSaleLines(); updateSalePreview(); return true;
+  }
+  function chooseBoxGrowers(names) {
+    if (state.busy || pendingSale || !harvestBoxEntry() || !memberPurchaseActive()) return false;
+    boxChosenGrowers = Array.from(new Set(names)); $("#saleForm").dataset.draftEdited = "true";
+    refreshSaleLines(); updateSalePreview(); return true;
+  }
   function updateGrowMode() {
     const pending = rosinTracker?.pendingState?.();
     const lockedToPress = growPressPending();
+    const simple = harvestStockEnabled();
     if (lockedToPress) growMode = "press";
+    else if (simple) growMode = "harvest";
     const active = growMode;
     const harvest = $("#growForm"), press = $("#rosinPressForm");
     if (harvest) { harvest.hidden = active !== "harvest"; harvest.inert = active !== "harvest"; }
     if (press) { press.hidden = active !== "press"; press.inert = active !== "press"; }
+    const switcher = $("[data-grow-mode-switch]");
+    if (switcher) switcher.hidden = simple;
+    $$("[data-grow-label]").forEach(node => { node.textContent = simple ? "Grow" : "Grow/Press"; });
+    const growHelp = $("[data-grow-help]");
+    if (growHelp) growHelp.textContent = simple ? "Log harvested trimmings" : "Trimmings or rosin";
     $$("[data-grow-mode]").forEach(function (button) {
       button.setAttribute("aria-pressed", String(button.dataset.growMode === active));
       button.disabled = state.busy || lockedToPress;
@@ -126,10 +177,10 @@
       notice.textContent = pending?.action === "unknown" ? "An unfinished entry could not be restored. Check History before adding another." : pending?.saving ? "Saving the press. Wait for confirmation." : "Check the previous press save before starting another entry.";
     }
     const shortcut = $("[data-after-grow]");
-    if (shortcut) shortcut.disabled = state.busy || !snapshotConfirmed || !!rosinTracker?.pending();
+    if (shortcut) shortcut.disabled = state.busy || !snapshotConfirmed || !!pendingSale || !!rosinTracker?.pending();
   }
   function chooseGrowMode(mode) {
-    if (!["harvest", "press"].includes(mode) || state.busy || growPressPending()) return false;
+    if (!["harvest", "press"].includes(mode) || state.busy || growPressPending() || harvestStockEnabled() && mode === "press") return false;
     growMode = mode;
     updateGrowMode();
     return true;
@@ -155,7 +206,7 @@
     const note = $("[data-box-connection]");
     note.hidden = boxSalesAvailable() || !!pendingSale;
     note.textContent = "Refresh to connect box sales before saving. Your draft stays here.";
-    $("#saleForm button[type=submit]").disabled = state.busy || !snapshotConfirmed || rosinPending || product !== "boxes" || (!pendingSale && !boxSalesAvailable());
+    $("#saleForm button[type=submit]").disabled = state.busy || !snapshotConfirmed || rosinPending || product !== "boxes" || (!pendingSale && !boxSalesAvailable()) || pendingSale?.harvestStock === true && !harvestStockEnabled() || !pendingSale && harvestBoxEntry() && Boolean(harvestSaleShortage(saleLineValues()));
     const cap = state.capabilities || {};
     const rosinPrice = num(cap.customerRosinPrice) || 500;
     $("[data-retail-equivalence]").textContent = "1 box = 10 rosin. Either costs " + money.format(rosinPrice * 10) + " at the standard customer price or $3,000 for members.";
@@ -244,7 +295,9 @@
     return number.format(value) + " " + (num(value) === 1 ? singular : plural);
   }
   function saleQuantity(row) {
-    return row.product === "rosin" ? quantity(row.quantity, "rosin", "rosin") : quantity(row.boxes, "box", "boxes");
+    const units = row.harvestStock === true ? num(row.allocationBags) / (row.product === "rosin" ? 6 : 60) : row.product === "rosin" ? row.quantity : row.boxes;
+    if (row.harvestStock === true && !Number.isInteger(units)) return quantity(row.allocationBags, "bag", "bags") + " toward " + (row.product === "rosin" ? "rosin" : "boxes");
+    return row.product === "rosin" ? quantity(units, "rosin", "rosin") : quantity(units, "box", "boxes");
   }
   function formatDate(value) {
     const date = new Date(value);
@@ -337,6 +390,8 @@
     state.capabilities = data.capabilities || {};
     state.saleStock = data.saleStock || [];
     state.rosinStock = data.rosinStock || [];
+    state.harvestStock = Array.isArray(data.harvestStock) ? data.harvestStock : [];
+    state.harvestGrowerStock = Array.isArray(data.harvestGrowerStock) ? data.harvestGrowerStock : [];
     state.rosinPresses = data.rosinPresses || [];
     pruneEntryDefaults();
   }
@@ -546,6 +601,12 @@
       ["gross", "growerPayout", "sellerPayout", "gangPayout", "supplyDeduction"].forEach(function (key) { row[key] = lines.reduce(function (sum, line) { return sum + Math.round(num(line[key]) * 100); }, 0) / 100; });
       row.boxes = lines.reduce(function (sum, line) { return sum + num(line.boxes); }, 0);
       if (row.product === "rosin") row.quantity = lines.reduce((sum, line) => sum + num(line.quantity), 0);
+      row.harvestStock = lines.every(line => line.harvestStock === true);
+      if (row.harvestStock) {
+        row.allocationBags = lines.reduce((sum, line) => sum + num(line.allocationBags), 0);
+        row.boxes = row.product === "rosin" ? 0 : row.allocationBags / 60;
+        row.quantity = row.allocationBags / (row.product === "rosin" ? 6 : 60);
+      }
       return row;
     });
   }
@@ -607,25 +668,27 @@
     return '<div class="activity ' + row.type + '"><span class="activity-badge">' + badge + "</span><div><strong>" + text + "</strong><small>" + esc(formatDate(row.timestamp)) + "</small></div><b>" + value + "</b></div>";
   }
   function renderDashboard() {
-    const inventory = state.rosinStock || [];
+    const simple = harvestStockEnabled();
+    const inventory = simple ? harvestInventory() : state.rosinStock || [];
     const payouts = payoutSummary();
     const supplies = supplySummary();
     const currentSales = state.sales.filter(function (sale) { return !state.activeWeek || sale.weekId === state.activeWeek.id; });
     const currentSupplies = state.supplies.filter(function (supply) { return !state.activeWeek || supply.weekId === state.activeWeek.id; });
     const bags = inventory.reduce((sum, row) => sum + num(row.bags), 0);
-    const ready = inventory.reduce((sum, row) => sum + num(row.ready), 0);
+    const ready = simple ? inventory.reduce((sum, row) => sum + Math.floor(row.bags / 6), 0) : inventory.reduce((sum, row) => sum + num(row.ready), 0);
+    const boxes = simple ? inventory.reduce((sum, row) => sum + Math.floor(row.bags / 60), 0) : 0;
     const gross = currentSales.reduce(function (sum, sale) { return sum + num(sale.gross); }, 0);
     const owed = payouts.people.reduce(function (sum, person) { return sum + person.total; }, 0);
     $("#dashboardMetrics").innerHTML = [
-      metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand"),
+      simple ? metric("Bags available", number.format(bags), "Up to " + quantity(ready, "rosin", "rosin") + " or " + quantity(boxes, "box", "boxes")) : metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand"),
       metric("Supply balance", money.format(supplies.outstanding), currentSupplies.length + " purchases this week"),
       metric("Sales this week", money.format(gross), quantity(groupedSales(currentSales).length, "recorded sale", "recorded sales")),
       metric("Member payouts due", money.format(owed), payouts.people.length + " members owed"),
     ].join("");
     $("#inventoryTable").innerHTML = inventory.length ? table(
-      ["Grower", "Strain", "Raw bags", "Ready rosin"],
+      simple ? ["Strain", "Bags available"] : ["Grower", "Strain", "Raw bags", "Ready rosin"],
       inventory.map(function (row) {
-        return [esc(row.grower), esc(row.strain), { value: number.format(row.bags), num: true }, { value: number.format(row.ready), num: true }];
+        return simple ? [esc(row.strain), { value: number.format(row.bags), num: true }] : [esc(row.grower), esc(row.strain), { value: number.format(row.bags), num: true }, { value: number.format(row.ready), num: true }];
       })
     ) : '<div class="empty"><strong>No stock recorded.</strong><p>Log a grow to add trimmings.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></div>';
     $("#dashboardPayouts").innerHTML = payouts.people.length ? payouts.people.slice(0, 6).map(function (person) {
@@ -843,11 +906,11 @@
     const detail = isGrow
       ? quantity(growTrimmings(row), "trimming", "trimmings") + " - " + formatDate(row.timestamp)
       : esc(row.strain) + " - " + money.format(row.gross) + " - " + formatDate(row.timestamp);
-    const deleteLabel = isGrow ? "Delete grow" : "Delete sale + payout";
+    const deleteLabel = isGrow ? "Delete grow" : row.harvestStock === true ? "Void whole sale" : "Delete sale + payout";
     const payoutButtons = isGrow ? "" :
       (row.growerPaidAt ? '<button class="mini-button" type="button" data-reopen-payout="' + esc(row.id) + '" data-role="grower">Undo grower paid</button>' : "") +
       (num(row.sellerPayout) > 0 && row.sellerPaidAt ? '<button class="mini-button" type="button" data-reopen-payout="' + esc(row.id) + '" data-role="seller">Undo seller paid</button>' : "");
-    const edit = row.product === "rosin" ? "" : '<button class="mini-button" type="button" data-edit-' + type + '="' + esc(row.id) + '">Edit</button>';
+    const edit = row.product === "rosin" || row.harvestStock === true ? "" : '<button class="mini-button" type="button" data-edit-' + type + '="' + esc(row.id) + '">Edit</button>';
     return '<div class="correction-row"><div><strong>' + label + "</strong><small>" + detail + '</small></div><div class="correction-actions">' + edit + payoutButtons + '<button class="mini-button danger-mini" type="button" data-delete-' + type + '="' + esc(row.id) + '">' + deleteLabel + "</button></div></div>";
   }
   function supplyCorrectionRow(row) {
@@ -859,7 +922,7 @@
     const presses = (state.rosinPresses || []).slice().reverse();
     const pressList = $("#managerRosinPressRecords");
     if (pressList) pressList.innerHTML = presses.length ? presses.map(row =>
-      '<div class="correction-row"><div><strong>' + esc(row.grower) + ' · ' + esc(row.strain) + '</strong><small>' + quantity(row.quantity, "rosin", "rosin") + ' · ' + esc(formatDate(row.timestamp)) + '</small></div><button type="button" class="mini-button" data-void-press="' + esc(row.id) + '">Undo press</button></div>'
+      '<div class="correction-row"><div><strong>' + esc(row.grower) + ' · ' + esc(row.strain) + '</strong><small>' + quantity(row.quantity, "rosin", "rosin") + ' · ' + esc(formatDate(row.timestamp)) + '</small></div>' + (harvestStockEnabled() ? '' : '<button type="button" class="mini-button" data-void-press="' + esc(row.id) + '">Undo press</button>') + '</div>'
     ).join("") : empty("No rosin pressed yet.");
     const grows = state.grows.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 8);
     const sales = state.sales.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 8);
@@ -889,6 +952,7 @@
     const isSupply = type === "supply";
     const record = (isGrow ? state.grows : isSupply ? state.supplies : state.sales).find(function (row) { return String(row.id) === String(id); });
     if (!record) { toast("That record could not be found."); return; }
+    if (type === "sale" && record.harvestStock === true) { toast("Void the whole mistaken sale, then enter it again correctly."); return; }
     if (type === "sale" && record.product === "rosin") { toast("Delete the mistaken rosin sale, then log the corrected quantity."); return; }
     const dialog = $("[data-correction-dialog]");
     const form = $("#correctionForm");
@@ -958,7 +1022,7 @@
   }
   function saleLineValues() {
     return $$(".sale-line", $("#saleLines")).map(function (line) {
-      const growers = checkedGrowers(line);
+      const growers = harvestBoxEntry() ? selectedBoxGrowers() || [] : memberPurchaseActive() ? checkedGrowers(line) : [];
       return { strain: $("[data-line-strain]", line).value, preferredGrowers: growers.length ? growers : undefined, boxes: $("[data-line-boxes]", line).value, unitPrice: $("[data-line-price]", line).value };
     });
   }
@@ -966,6 +1030,7 @@
     return pendingSale?.ownGrow === true;
   }
   function stockForEntry() {
+    if (harvestBoxEntry()) return harvestBoxStock();
     const stock = state.saleStock || [];
     const buyer = $("#saleForm").seller.value;
     if (ownGrowActive()) return stock.filter(lot => lot.grower === buyer);
@@ -1018,14 +1083,17 @@
     memberOption.textContent = memberOption.disabled ? "Member · refresh first" : "Member";
     $("#sales-title").textContent = "Boxes";
     $("[data-sale-help]").textContent = own ? "Use 60 of your own raw bags per box. Pay $2,000 and get $1,700 back in payouts: $300 final cost per box."
+      : harvestBoxEntry() ? "Each box uses 60 bags of the selected strain. Growers are credited for the bags used automatically."
       : "Each box uses 60 raw bags from one grower and strain. Oldest stock is used first.";
     $("[data-box-member-hint]").hidden = !active || own;
+    $("[data-box-member-hint]").textContent = harvestBoxEntry() ? "No seller commission. Grower payouts follow the bags used. Any share from your own harvest is paid back to you separately." : "No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If the whole box is yours, you get $2,100 back; final cost is $900.";
     $("[data-sale-person-label]").textContent = own ? "Grower" : active ? "Buyer" : "Seller";
     form.dataset.previousKind = form.elements.entryKind.value;
     $("[data-add-sale-line]").hidden = own;
     $("[data-dismiss-own]").hidden = !pendingSale?.ownGrow || !pendingSale.checkedMissing;
     if (!state.busy) form.querySelector('[type="submit"]').textContent = pendingSale ? "Check previous save" : own ? "Save kept boxes" : active ? "Save purchase" : "Save sale";
     $$(".sale-line", $("#saleLines")).forEach(function (line) { setLinePurchaseMode(line, active || own); });
+    renderBoxStockChoice();
   }
   function updateCorrectionPurchaseMode() {
     const form = $("#correctionForm");
@@ -1086,7 +1154,7 @@
     updateSaleLineLabels();
     if (focus) $("[data-line-strain]", line).focus();
   }
-  function saleStockTotals(stock = state.saleStock || []) {
+  function saleStockTotals(stock = harvestStockEnabled() ? harvestBoxStock() : state.saleStock || []) {
     const strains = new Map();
     stock.forEach(function (lot) { strains.set(lot.strain, (strains.get(lot.strain) || 0) + num(lot.boxes)); });
     return strains;
@@ -1103,7 +1171,7 @@
     const selected = new Set(requested === undefined ? checkedGrowers(line) : requested);
     const options = $("[data-grower-options]", line.growerField);
     options.replaceChildren();
-    line.growerField.hidden = ownGrowActive() || !groups.size;
+    line.growerField.hidden = harvestBoxEntry() || ownGrowActive() || !groups.size || !memberPurchaseActive() && !pendingSale;
     if (line.growerField.hidden) return;
     Array.from(groups).sort((a, b) => a[0].localeCompare(b[0])).forEach(function ([name, boxes]) {
       const label = document.createElement("label");
@@ -1119,17 +1187,20 @@
   function refreshSaleLine(line, selectedStrain, selectedGrower) {
     const select = $("[data-line-strain]", line);
     const strain = selectedStrain === undefined ? select.value : selectedStrain;
-    const stock = new Map(Array.from(saleStockTotals(stockForEntry())).filter(entry => entry[1] > 0));
-    select.innerHTML = '<option value="">Choose a strain</option>' + Array.from(stock).sort(function (a, b) { return a[0].localeCompare(b[0]); }).map(function (entry) { return '<option value="' + esc(entry[0]) + '">' + esc(entry[0]) + ' — ' + quantity(entry[1], "box", "boxes") + '</option>'; }).join("");
+    const stock = new Map(Array.from(saleStockTotals(stockForEntry())).filter(entry => harvestBoxEntry() || entry[1] > 0));
+    const bagStock = new Map(harvestInventory(selectedBoxGrowers()).map(row => [row.strain, row.bags]));
+    select.innerHTML = '<option value="">Choose a strain</option>' + Array.from(stock).sort(function (a, b) { return a[0].localeCompare(b[0]); }).map(function (entry) { return '<option value="' + esc(entry[0]) + '">' + esc(entry[0]) + ' — ' + (harvestBoxEntry() ? quantity(bagStock.get(entry[0]), "bag", "bags") : quantity(entry[1], "box", "boxes")) + '</option>'; }).join("");
     if (strain && !stock.has(strain)) select.add(new Option(strain + " — no stock left", strain));
     select.value = strain;
-    if (!strain && stock.size === 1 && !pendingSale && !$("#saleForm").dataset.draftEdited && !$("[data-line-boxes]", line).value && $("[data-line-price]", line).dataset.suggested === "true") select.value = stock.keys().next().value;
+    if (!strain && stock.size === 1 && stock.values().next().value > 0 && !pendingSale && !$("#saleForm").dataset.draftEdited && !$("[data-line-boxes]", line).value && $("[data-line-price]", line).dataset.suggested === "true") select.value = stock.keys().next().value;
     refreshGrowers(line, selectedGrower);
   }
   function refreshSaleLines() {
     if (!$("#saleLines").children.length) addSaleLine();
     $$(".sale-line", $("#saleLines")).forEach(function (line) { refreshSaleLine(line); });
-    $("[data-no-sale-stock]").hidden = (state.saleStock || []).some(function (row) { return row.boxes > 0; });
+    $("[data-no-sale-stock]").hidden = !!pendingSale || stockForEntry().some(function (row) { return row.boxes > 0; });
+    const emptyStock = $("[data-box-stock-empty]");
+    if (emptyStock) emptyStock.textContent = harvestBoxEntry() ? "No full boxes available. A box needs 60 bags of one strain. Log missing harvests in Grow." : "No complete boxes are available. One box needs 60 raw bags from the same grower and strain. Pressed rosin stays separate.";
     if (pendingSale && !restoredPendingSale) {
       $("#saleLines").replaceChildren();
       const form = $("#saleForm");
@@ -1252,13 +1323,14 @@
     form.date.value = nowInput();
     $$("details", form).forEach(function (details) { details.open = false; });
     applyMemberDefaults();
-    if (form.id === "saleForm") { $("#saleLines").replaceChildren(); addSaleLine(repeatSaleLine()); updateSalePurchaseMode(); $("#saleReceipt").hidden = true; updateSalePreview(); }
+    if (form.id === "saleForm") { boxStockMode = "auto"; boxChosenGrowers = []; $("#saleLines").replaceChildren(); addSaleLine(repeatSaleLine()); updateSalePurchaseMode(); $("#saleReceipt").hidden = true; updateSalePreview(); }
     if (form.id === "supplyForm") updateSupplyPreview();
     if (form.id === "growForm") {
       const shortcut = $("[data-after-grow]");
       const harvestUnits = Math.floor(Number(successfulRecord?.trimmings || 0) * 4 / 6);
       shortcut.dataset.pressQuantity = String(harvestUnits);
-      shortcut.hidden = !harvestUnits || !(state.rosinStock || []).some(lot => lot.grower === successfulRecord.grower && lot.strain === successfulRecord.strain && lot.bags >= 6);
+      shortcut.hidden = harvestStockEnabled() ? !successfulRecord : !harvestUnits || !(state.rosinStock || []).some(lot => lot.grower === successfulRecord.grower && lot.strain === successfulRecord.strain && lot.bags >= 6);
+      shortcut.textContent = harvestStockEnabled() ? "Go to Sell" : "Press this harvest";
       shortcut.dataset.grower = successfulRecord?.grower || "";
       shortcut.dataset.strain = successfulRecord?.strain || "";
       form.strain.value = entryDefaults.growStrain;
@@ -1274,8 +1346,8 @@
   function updateGrowPreview() {
     const count = Number($("#growForm").trimmings.value);
     const message = Number.isSafeInteger(count) && count > 0
-      ? quantity(count * 4, "raw bag", "raw bags") + " from " + quantity(count, "trimming", "trimmings") + "."
-      : "1 trimming = 4 raw bags.";
+      ? quantity(count * 4, harvestStockEnabled() ? "bag" : "raw bag", harvestStockEnabled() ? "bags" : "raw bags") + " from " + quantity(count, "trimming", "trimmings") + "." + (harvestStockEnabled() ? " Sell as rosin or boxes." : "")
+      : harvestStockEnabled() ? "1 trimming = 4 bags. Sales deduct the bags used automatically." : "1 trimming = 4 raw bags.";
     $("[data-grow-preview]").textContent = message;
   }
   function renderAll() {
@@ -1461,17 +1533,52 @@
     if (totals.gross > MAX_MONEY_CENTS) return null;
     return { totals: totals, growers: growers };
   }
+  function harvestSaleShortage(lines) {
+    const selected = selectedBoxGrowers();
+    if (selected && !selected.length) return boxStockMode === "my" ? "Choose a buyer to use their harvest." : "Choose at least one grower, or use Oldest.";
+    const stock = new Map(harvestInventory(selected).map(row => [row.strain, row.bags]));
+    const needed = new Map();
+    for (const line of lines) {
+      if (line.strain && Number.isSafeInteger(Number(line.boxes)) && Number(line.boxes) > 0) {
+        const bags = (needed.get(line.strain) || 0) + Number(line.boxes) * 60;
+        if (!Number.isSafeInteger(bags)) return "Quantity is too large. Enter fewer boxes.";
+        needed.set(line.strain, bags);
+      }
+    }
+    for (const [strain, bags] of needed) {
+      const missing = bags - (stock.get(strain) || 0);
+      if (missing > 0) return quantity(Math.ceil(missing / 4), "more trimming", "more trimmings") + " of " + strain + " needed (" + quantity(missing, "bag", "bags") + " short).";
+    }
+    return "";
+  }
+  function previewHarvestSale(lines, supplyBalance, memberPurchase) {
+    if (!pendingSale && harvestSaleShortage(lines)) return null;
+    let gross = 0;
+    for (const line of lines) {
+      const cents = previewTotalCents(line.boxes, line.unitPrice);
+      if (cents === null || memberPurchase && Number(line.unitPrice) !== MEMBER_BOX_PRICE) return null;
+      gross += cents;
+    }
+    if (!Number.isSafeInteger(gross) || gross > MAX_MONEY_CENTS) return null;
+    const grower = Math.round(gross * 70 / 100), seller = memberPurchase ? 0 : Math.round(gross * 15 / 100);
+    const gangShare = gross - grower - seller;
+    const recovery = Math.min(gangShare, Math.max(0, Math.round(supplyBalance * 100)));
+    return { totals: { gross: gross, grower: grower, seller: seller, supplyDeduction: recovery, gang: gangShare - recovery }, growers: new Map() };
+  }
   function updateSalePreview() {
     $$(".sale-line", $("#saleLines")).forEach(updateSaleLinePrice);
     const lines = pendingSale ? pendingSale.lines : saleLineValues();
     const memberPurchase = memberPurchaseActive();
     const own = ownGrowActive();
-    const preview = previewSaleAllocation(lines, stockForEntry(), supplySummary().outstanding, memberPurchase);
+    const preview = harvestBoxEntry() ? previewHarvestSale(lines, supplySummary().outstanding, memberPurchase) : previewSaleAllocation(lines, stockForEntry(), supplySummary().outstanding, memberPurchase);
+    const shortage = !pendingSale && harvestBoxEntry() ? harvestSaleShortage(lines) : "";
+    const shortageNode = $("[data-box-shortage]");
+    if (shortageNode) { shortageNode.textContent = shortage; shortageNode.hidden = !shortage; }
     $("[data-preview-sale-label]").textContent = "Send to Clown of Chaos";
     const buyer = $("#saleForm").seller.value;
     const share = preview?.growers.get(buyer) || 0;
     const buyerShare = $("[data-buyer-share]");
-    buyerShare.hidden = !(memberPurchase || own) || !buyer || !preview?.totals.gross;
+    buyerShare.hidden = harvestBoxEntry() || !(memberPurchase || own) || !buyer || !preview?.totals.gross;
     buyerShare.textContent = own && preview ? buyer + " gets " + money.format((share + preview.totals.seller) / 100) + " back (85%). Your cost after payout is " + money.format((preview.totals.gross - share - preview.totals.seller) / 100) + "." : share
       ? buyer + " earns " + money.format(share / 100) + " back as a separate grower payout."
       : "This box is yours. Any personal resale is yours to keep.";
@@ -1483,6 +1590,7 @@
     ["grower", "seller"].forEach(function (key) { $("[data-preview-" + key + "]").textContent = preview ? money.format(preview.totals[key] / 100) : "--"; });
     $("[data-preview-gang]").textContent = preview ? money.format((preview.totals.gang + preview.totals.supplyDeduction) / 100) : "--";
     $("#saleGrowerPreview").innerHTML = preview ? Array.from(preview.growers).map(function (entry) { return '<p><span>' + esc(entry[0]) + '</span><strong>' + money.format(entry[1] / 100) + '</strong></p>'; }).join("") : "";
+    if (harvestBoxEntry()) updateSaleProduct();
   }
   function ownReference(record) {
     return "Kept#" + record.requestId.replace(/-/g, "") + (record.reference ? " " + record.reference : "");
@@ -1504,7 +1612,8 @@
     const own = rows.every(isOwnSale);
     const gangLabel = mixedPurchase ? "Gang share" : memberPurchase ? "Gang share · 30%" : "Gang share · 15%";
     const kind = own ? "Own grow" : memberPurchase ? "Member purchase" : mixedPurchase ? "Sale / member purchase" : "Sale";
-    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(rows.reduce(function (total, row) { return total + num(row.boxes); }, 0), "box", "boxes") + '</p><p>Send ' + money.format(sum("gross")) + ' to Clown of Chaos · Friends Cash <strong>21284082</strong>.</p>' +
+    const boxCount = rows.every(row => row.harvestStock === true) ? rows.reduce((total, row) => total + num(row.allocationBags), 0) / 60 : rows.reduce((total, row) => total + num(row.boxes), 0);
+    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(boxCount, "box", "boxes") + '</p><p>Send ' + money.format(sum("gross")) + ' to Clown of Chaos · Friends Cash <strong>21284082</strong>.</p>' +
       (own ? '<p>You get <strong>' + money.format(sum("growerPayout") + sum("sellerPayout")) + '</strong> back in grower and seller payouts. Final cost after payouts: <strong>' + money.format(sum("gross") - sum("growerPayout") - sum("sellerPayout")) + '</strong>.</p>' : '') +
       (memberPurchase && growers.get(record.seller) ? '<p>' + esc(record.seller) + ' earns ' + money.format(growers.get(record.seller) / 100) + ' back as a separate grower payout.</p>' : '') + ((memberPurchase || own) ? '<p>These boxes are now yours. Any personal resale profit is yours to keep.</p>' : '') + '<details class="form-details"><summary>See payout breakdown</summary><dl>' +
       Array.from(growers).map(function (entry) { return '<div><dt>' + esc(entry[0]) + ' · grower</dt><dd>' + money.format(entry[1] / 100) + '</dd></div>'; }).join("") +
@@ -1540,7 +1649,7 @@
   function exportData(type) {
     const stamp = new Date().toISOString().slice(0, 10);
     if (type === "backup") {
-      const audit = { rosinPresses: state.rosinPresses || [], rosinStock: state.rosinStock || [], exportedAt: new Date().toISOString(), wave: config.WAVE_LABEL || "", members: state.members, strains: state.strains, grows: state.grows, supplies: state.supplies, sales: state.sales, corrections: state.corrections, weeks: state.weeks, activeWeek: state.activeWeek };
+      const audit = { harvestStock: state.harvestStock || [], rosinPresses: state.rosinPresses || [], rosinStock: state.rosinStock || [], exportedAt: new Date().toISOString(), wave: config.WAVE_LABEL || "", members: state.members, strains: state.strains, grows: state.grows, supplies: state.supplies, sales: state.sales, corrections: state.corrections, weeks: state.weeks, activeWeek: state.activeWeek };
       download("clown-tent-audit-" + stamp + ".json", new Blob([JSON.stringify(audit, null, 2)], { type: "application/json" }));
       return;
     }
@@ -1548,8 +1657,8 @@
       csvDownload("clown-tent-payouts-" + stamp + ".csv", [["Member", "Grower due", "Seller due", "Supply reimbursements due", "Total due"]].concat(payoutSummary().people.map(function (row) { return [row.name, row.grower, row.seller, row.supplies, row.total]; })));
       return;
     }
-    csvDownload("clown-tent-ledger-" + stamp + ".csv", [["Date", "Type", "Grower", "Seller / member buyer", "Supply buyer", "Item / strain", "Trimmings (grow)", "Supply quantity", "Boxes (sale)", "Unit price / cost", "Gross", "Supplies from gang share", "Grower payout", "Gang keeps", "Seller payout", "Reference / notes", "Sale group", "Sale type", "Rosin pressed", "Rosin sold"]].concat(ledgerRows().map(function (row) {
-      return [row.timestamp, row.type, row.grower || "", row.seller || "", row.buyer || "", row.item || row.strain || "", row.type === "grow" ? growTrimmings(row) : "", row.type === "supply" ? row.quantity : "", row.type === "sale" && row.product !== "rosin" ? row.boxes : "", row.type === "supply" ? row.unitCost : row.unitPrice, row.gross || "", row.supplyDeduction || "", row.growerPayout || "", row.gangPayout || "", row.type === "sale" ? num(row.sellerPayout) : "", row.reference || row.notes || "", row.saleGroupId || "", row.type === "sale" ? saleKind(row) : "", row.type === "press" ? row.quantity : "", row.type === "sale" && row.product === "rosin" ? row.quantity : ""];
+    csvDownload("clown-tent-ledger-" + stamp + ".csv", [["Date", "Type", "Grower", "Seller / member buyer", "Supply buyer", "Item / strain", "Trimmings (grow)", "Supply quantity", "Boxes (sale)", "Unit price / cost", "Gross", "Supplies from gang share", "Grower payout", "Gang keeps", "Seller payout", "Reference / notes", "Sale group", "Sale type", "Rosin pressed", "Rosin sold", "Allocated bags"]].concat(ledgerRows().map(function (row) {
+      return [row.timestamp, row.type, row.grower || "", row.seller || "", row.buyer || "", row.item || row.strain || "", row.type === "grow" ? growTrimmings(row) : "", row.type === "supply" ? row.quantity : "", row.type === "sale" && row.product !== "rosin" ? row.boxes : "", row.type === "supply" ? row.unitCost : row.unitPrice, row.gross || "", row.supplyDeduction || "", row.growerPayout || "", row.gangPayout || "", row.type === "sale" ? num(row.sellerPayout) : "", row.reference || row.notes || "", row.saleGroupId || "", row.type === "sale" ? saleKind(row) : "", row.type === "press" ? row.quantity : "", row.type === "sale" && row.product === "rosin" ? row.quantity : "", row.harvestStock === true ? row.allocationBags : ""];
     })));
   }
 
@@ -1616,6 +1725,7 @@
     if (state.busy) return;
     const form = event.currentTarget;
     if (!snapshotConfirmed) { setFormFeedback(form, "Refresh the tracker before saving. Your draft is still here.", "error"); return; }
+    if (pendingSale?.harvestStock === true && !harvestStockEnabled()) { setFormFeedback(form, "Refresh to reconnect this saved sale before retrying. Its details are unchanged.", "error"); return; }
     if (rosinTracker?.pending()) { setFormFeedback(form, "Check the unfinished rosin entry before recording boxes.", "error"); return; }
     if (!pendingSale && (saleProduct !== "boxes" || !boxSalesAvailable())) { setFormFeedback(form, "Choose Boxes and refresh to connect box sales before saving.", "error"); return; }
     if (!state.capabilities.saleBatch) { setFormFeedback(form, "The sale update is not connected yet. Refresh the tracker and try again.", "error"); return; }
@@ -1623,13 +1733,13 @@
     if (!pendingSale) {
       if (!["customer", "member"].includes(form.elements.entryKind.value)) { setFormFeedback(form, "Choose a customer sale or member purchase.", "error"); return; }
       const lines = saleLineValues();
-      if (!ownGrowActive() && !state.capabilities.chooseGrower) {
+      if (!harvestBoxEntry() && !ownGrowActive() && !state.capabilities.chooseGrower) {
         setFormFeedback(form, "Refresh the tracker to load grower selection before saving.", "error"); return;
       }
-      if (!ownGrowActive() && lines.some(line => !line.preferredGrowers) && !state.capabilities.autoGrower) {
+      if (!harvestBoxEntry() && !ownGrowActive() && lines.some(line => !line.preferredGrowers) && !state.capabilities.autoGrower) {
         setFormFeedback(form, "Refresh the tracker to load oldest-first sales.", "error"); return;
       }
-      if (!ownGrowActive() && lines.some(line => line.preferredGrowers) && !state.capabilities.multipleGrowers) {
+      if (!harvestBoxEntry() && !ownGrowActive() && lines.some(line => line.preferredGrowers) && !state.capabilities.multipleGrowers) {
         setFormFeedback(form, "Refresh the tracker to load grower preferences.", "error"); return;
       }
       const memberPurchase = memberPurchaseActive();
@@ -1643,11 +1753,15 @@
         totalCents += cents;
         if (totalCents > MAX_MONEY_CENTS) { setFormFeedback(form, "This sale total is too large.", "error"); return; }
       }
-      try { allocateSaleLines(lines, stockForEntry()); }
+      try {
+        if (harvestBoxEntry()) { const shortage = harvestSaleShortage(lines); if (shortage) throw Error(shortage); }
+        else allocateSaleLines(lines, stockForEntry());
+      }
       catch (error) { setFormFeedback(form, error.message, "error"); return; }
       if (!lines.length || lines.length > 100) { setFormFeedback(form, "Add between 1 and 100 strain rows.", "error"); return; }
       pendingSale = { timestamp: entryTimestamp(form), seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
       if (state.capabilities.boxSplitVersion === 2) pendingSale.splitVersion = 2;
+      if (harvestStockEnabled()) pendingSale.harvestStock = true;
       if (memberPurchase) { pendingSale.memberPurchase = true; pendingSale.memberOwnStock = true; }
       try {
         const serialized = JSON.stringify(pendingSale);
@@ -1743,11 +1857,16 @@
     }
     const productButton = event.target.closest("[data-sale-product]");
     if (productButton) { chooseSaleProduct(productButton.dataset.saleProduct); return; }
+    const stockButton = event.target.closest("[data-box-stock-mode]");
+    if (stockButton) {
+      chooseBoxStockMode(stockButton.dataset.boxStockMode); return;
+    }
     const growButton = event.target.closest("[data-grow-mode]");
     if (growButton) { chooseGrowMode(growButton.dataset.growMode); return; }
     const harvestShortcut = event.target.closest("[data-after-grow]");
     if (harvestShortcut) {
       if (state.busy) return;
+      if (harvestStockEnabled()) { showView("sales"); return; }
       if (rosinTracker?.pressStock(harvestShortcut.dataset.grower, harvestShortcut.dataset.strain, Number(harvestShortcut.dataset.pressQuantity))) {
         growMode = "press";
         updateGrowMode();
@@ -1804,7 +1923,7 @@
     const editSupply = event.target.closest("[data-edit-supply]");
     if (editSupply) openCorrection("supply", editSupply.dataset.editSupply);
     const voidPress = event.target.closest("[data-void-press]");
-    if (voidPress && state.adminCode && !state.busy) {
+    if (voidPress && state.adminCode && !state.busy && !harvestStockEnabled()) {
       const press = (state.rosinPresses || []).find(row => row.id === voidPress.dataset.voidPress);
       if (press) {
         const reason = prompt("Why undo " + quantity(press.quantity, "rosin", "rosin") + " from " + press.grower + "’s " + press.strain + " press? This returns its raw bags to stock.");
@@ -1822,9 +1941,12 @@
     const deleteSale = event.target.closest("[data-delete-sale]");
     if (deleteSale && state.adminCode) {
       const row = state.sales.find(function (sale) { return String(sale.id) === String(deleteSale.dataset.deleteSale); });
-      const reason = prompt("Why should this sale and payout be deleted? The reason will stay in the audit history.");
-      if (reason && confirm("Delete " + (row ? row.seller + "'s " + money.format(row.gross) + " sale and its payout" : "this sale and payout") + "? This returns the " + (row?.product === "rosin" ? "finished rosin" : "box stock") + " to inventory.")) {
-        await mutate("deleteSale", { id: deleteSale.dataset.deleteSale, reason: reason }, "Mistaken sale and payout removed. Inventory and totals were restored.");
+      const whole = row?.harvestStock === true;
+      const group = whole ? groupedSales(state.sales.filter(sale => sale.harvestStock === true && sale.saleGroupId === row.saleGroupId))[0] : row;
+      const reason = prompt(whole ? "Why should this whole sale be voided? All its grower allocations and payouts will be removed. The reason stays in History." : "Why should this sale and payout be deleted? The reason will stay in the audit history.");
+      const message = whole ? "Void the whole " + saleQuantity(group) + " sale for " + money.format(group.gross) + "? All of its payouts will be removed and its bags returned to stock." : "Delete " + (row ? row.seller + "'s " + money.format(row.gross) + " sale and its payout" : "this sale and payout") + "? This returns the " + (row?.product === "rosin" ? "finished rosin" : "box stock") + " to inventory.";
+      if (reason && confirm(message)) {
+        await mutate("deleteSale", { id: deleteSale.dataset.deleteSale, reason: reason }, whole ? "Whole sale voided. Bags returned and payouts removed." : "Mistaken sale and payout removed. Inventory and totals were restored.");
       }
     }
     const deleteSupply = event.target.closest("[data-delete-supply]");
@@ -1888,6 +2010,8 @@
   });
   $("#saleForm").addEventListener("input", function (event) { if (event.target.matches("[data-line-price]")) event.target.dataset.suggested = "false"; this.dataset.draftEdited = "true"; $("#saleReceipt").hidden = true; updateSalePreview(); });
   $("#saleForm").addEventListener("change", function (event) {
+    if (event.target.matches("[data-box-member-preferred]")) chooseBoxGrowers($$("[data-box-member-preferred]:checked").map(input => input.value));
+    if (event.target.name === "entryKind" && event.target.value !== "member" && !pendingSale) { boxStockMode = "auto"; boxChosenGrowers = []; }
     if (event.target.name === "entryKind" && ownGrowActive() && saleLineValues().length > 1) {
       if (!confirm("Keep one strain at a time. Remove the extra strain rows?")) {
         this.elements.entryKind.value = this.dataset.previousKind || "customer";
@@ -1899,7 +2023,7 @@
     if (event.target.name === "entryKind" || (event.target.name === "seller" && (ownGrowActive() || memberPurchaseActive()))) {
       $$(".sale-line", $("#saleLines")).forEach(function (line) {
         const strain = $("[data-line-strain]", line).value;
-        refreshSaleLine(line, saleStockTotals(stockForEntry()).has(strain) ? strain : "");
+        refreshSaleLine(line, harvestBoxEntry() || saleStockTotals(stockForEntry()).has(strain) ? strain : "");
       });
       updateSalePurchaseMode();
     }

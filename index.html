@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261205.5">
+  <link rel="stylesheet" href="styles.css?v=20261208.1">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -23,7 +23,7 @@
 
   <nav class="app-nav" aria-label="Tracker sections">
     <button type="button" data-view="dashboard" aria-current="page"><b>Home</b></button>
-    <button class="nav-entry" type="button" data-view="intake"><b>Grow/Press</b></button>
+    <button class="nav-entry" type="button" data-view="intake"><b data-grow-label>Grow/Press</b></button>
     <button class="nav-entry" type="button" data-view="sales"><b>Sell</b></button>
     <button class="nav-entry" type="button" data-view="supplies"><b>Supplies</b></button>
     <button type="button" data-view="payouts"><b>Payouts</b></button>
@@ -57,7 +57,7 @@
         <p class="member-due" data-member-due hidden></p>
       </div>
       <div class="quick-actions" aria-label="Choose what to log">
-        <button class="quick-action quick-grow" type="button" data-go="intake"><strong>Grow/Press</strong><span>Trimmings or rosin</span></button>
+        <button class="quick-action quick-grow" type="button" data-go="intake"><strong data-grow-label>Grow/Press</strong><span data-grow-help>Trimmings or rosin</span></button>
         <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Sell</strong><span>Rosin or boxes</span></button>
         <button class="quick-action quick-supply" type="button" data-go="supplies"><strong>Supplies</strong><span>Record costs</span></button>
       </div>
@@ -96,8 +96,8 @@
     </section>
 
     <section class="view" data-view-panel="intake" aria-labelledby="intake-title" hidden>
-      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title">Grow/Press</h1></div></div>
-      <div class="grow-mode-switch" role="group" aria-label="Grow or press activity">
+      <div class="page-heading compact"><div><p class="eyebrow">STOCK IN</p><h1 id="intake-title" data-grow-label>Grow/Press</h1></div></div>
+      <div class="grow-mode-switch" data-grow-mode-switch role="group" aria-label="Grow or press activity">
         <button type="button" data-grow-mode="harvest" aria-controls="growForm" aria-pressed="true">Harvest</button>
         <button type="button" data-grow-mode="press" aria-controls="rosinPressForm" aria-pressed="false">Press rosin</button>
       </div>
@@ -167,6 +167,7 @@
           <p class="entry-hint" data-rosin-connection hidden></p>
           <div class="sale-person-fields"><label><span>Sale type</span><select name="mode"><option value="customer">Customer</option><option value="member">Member</option></select></label>
           <label><span data-rosin-person-label>Seller</span><select name="seller" required><option value="">Choose a member</option></select></label></div>
+          <fieldset class="member-stock-choice" data-rosin-member-stock hidden><legend>Stock for this purchase</legend><div class="member-stock-modes"><button type="button" data-rosin-stock-mode="auto" aria-pressed="true">Oldest</button><button type="button" data-rosin-stock-mode="my" aria-pressed="false">My harvest</button><button type="button" data-rosin-stock-mode="choose" aria-pressed="false">Choose growers</button></div><p data-rosin-stock-selection></p><div class="rosin-grower-options" data-rosin-member-growers hidden></div></fieldset>
           <div class="sale-rate"><p data-rosin-price-display aria-live="polite">$500 per rosin</p><details class="custom-price" data-rosin-price-details><summary>Change price</summary><label><span>Price per rosin</span><input name="unitPrice" type="number" min="0.01" step="0.01" inputmode="decimal" value="500" required></label></details></div>
           <div class="sale-quantity-row"><label><span>Rosin sold</span><input name="quantity" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label><button class="button secondary rosin-ten" type="button" data-rosin-ten>10 rosin</button></div>
           <p class="entry-hint rosin-stock-hint" data-rosin-sale-stock aria-live="polite"></p>
@@ -174,14 +175,14 @@
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <div class="sale-receipt" data-rosin-receipt tabindex="-1" aria-live="polite" hidden></div>
           <button class="button sale full" type="submit">Save rosin sale</button>
-          <details class="form-details"><summary>Stock, date and note <span>optional</span></summary><div class="form-details-fields"><label><span>Strain</span><select name="strain"><option value="">Any ready rosin</option></select></label><p class="entry-hint">Oldest finished stock is used first. Choose growers below to use their stock first.</p><p class="entry-hint" data-rosin-member-note hidden>No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If all 10 rosin are yours, you get $2,100 back; final cost is $900.</p><div class="rosin-grower-options" data-rosin-growers></div><label><span>Date and time</span><input name="date" type="datetime-local" required></label><label><span>Sale note <i>optional</i></span><input name="reference" maxlength="80" placeholder="Buyer or receipt note"></label></div></details>
+          <details class="form-details"><summary>Stock, date and note <span>optional</span></summary><div class="form-details-fields"><label><span>Strain</span><select name="strain"><option value="">Any ready rosin</option></select></label><p class="entry-hint" data-rosin-stock-help>Oldest finished stock is used first. Choose growers below to use their stock first.</p><p class="entry-hint" data-rosin-member-note hidden>No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If all 10 rosin are yours, you get $2,100 back; final cost is $900.</p><div class="rosin-grower-options" data-rosin-growers></div><label><span>Date and time</span><input name="date" type="datetime-local" required></label><label><span>Sale note <i>optional</i></span><input name="reference" maxlength="80" placeholder="Buyer or receipt note"></label></div></details>
         </form>
       </div>
       </div>
       <div data-legacy-box-sale hidden inert>
       <h2 class="sr-only" id="sales-title">Boxes</h2>
       <p class="entry-hint sale-product-pending" data-box-connection hidden></p>
-      <aside class="stock-notice" data-no-sale-stock hidden><p>No complete boxes are available. One box needs 60 raw bags from the same grower and strain. Pressed rosin stays separate.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></aside>
+      <aside class="stock-notice" data-no-sale-stock hidden><p data-box-stock-empty>No complete boxes are available. One box needs 60 raw bags from the same grower and strain. Pressed rosin stays separate.</p><button class="button secondary" type="button" data-go="intake">Log a grow</button></aside>
       <div class="form-layout sale-layout">
         <form class="panel tracker-form" id="saleForm">
           <div class="sale-person-fields"><label><span>Sale type</span><select name="entryKind">
@@ -190,11 +191,13 @@
             <option value="own" hidden disabled>Kept my own grow · previous entry only</option>
           </select></label>
           <label><span data-sale-person-label>Seller</span><select name="seller" data-members required></select></label></div>
+          <fieldset class="member-stock-choice" data-box-member-stock hidden><legend>Stock for this purchase</legend><div class="member-stock-modes"><button type="button" data-box-stock-mode="auto" aria-pressed="true">Oldest</button><button type="button" data-box-stock-mode="my" aria-pressed="false">My harvest</button><button type="button" data-box-stock-mode="choose" aria-pressed="false">Choose growers</button></div><p data-box-stock-selection></p><div class="rosin-grower-options" data-box-member-growers hidden></div></fieldset>
           <div id="saleLines" class="sale-lines" role="group" aria-label="Stock included in this sale"></div>
           <div class="sale-line-actions">
             <button class="text-button" type="button" data-add-sale-line>+ Another strain</button>
             <p class="sale-boxes-total" data-sale-boxes-total>0 boxes total</p>
           </div>
+          <p class="entry-hint stock-shortage" data-box-shortage role="status" hidden></p>
           <section class="payout-preview entry-preview" aria-label="Payment summary">
             <p class="eyebrow" data-preview-sale-label>Amount to send</p>
             <h2 data-preview-gross aria-live="polite">$0</h2>
@@ -316,7 +319,7 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="rosin.js?v=20261205.4"></script>
-  <script src="app.js?v=20261205.4"></script>
+  <script src="rosin.js?v=20261208.1"></script>
+  <script src="app.js?v=20261208.1"></script>
 </body>
 </html>
