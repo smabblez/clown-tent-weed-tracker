@@ -163,3 +163,11 @@ table{font-size:.9375rem}th{font-size:.8125rem;letter-spacing:.04em}td small{fon
   .quick-actions .quick-action strong { font-size: 1rem; }
 }
 .grow-mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:.4rem;max-width:720px;margin:0 auto 1rem;padding:.35rem;border:1px solid var(--line);border-radius:14px;background:#0b120c}.grow-mode-switch button{min-height:50px;padding:.75rem;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--muted);font-weight:800;cursor:pointer}.grow-mode-switch button[aria-pressed=true]{border-color:#668649;background:var(--green-deep);color:var(--green)}.grow-mode-switch button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}.grow-pending-notice{max-width:720px;margin:0 auto 1rem;padding:.8rem 1rem;border:1px solid #746432;border-radius:10px;color:var(--gold);background:#242315}.rosin-intake-layout{grid-template-columns:minmax(0,720px);justify-content:center}.rosin-intake-layout>form[hidden]{display:none}.rosin-intake-layout>form{scroll-margin-top:155px}
+.sale-receipt p.receipt-transfer {
+  margin: .9rem 0 0;
+  padding-top: .75rem;
+  border-top: 1px solid #527d39;
+  color: #f2f8ed;
+  font-size: 1rem;
+}
+.receipt-transfer strong { color: #d0ffac; }

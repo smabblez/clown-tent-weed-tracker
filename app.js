@@ -1598,6 +1598,12 @@
   function isOwnSale(sale) {
     return sale.product !== "rosin" && (sale.ownGrow === true || !sale.memberPurchase && Number(sale.unitPrice) === OWN_BOX_PRICE && sale.grower === sale.seller && /^Kept#[0-9a-f]{32}( |$)/i.test(sale.reference || ""));
   }
+  function paymentReminder(amount, replayed = false) {
+    if (!(amount > 0)) return "";
+    const instruction = replayed ? "If you haven’t paid yet, send " : "Send ";
+    return '<p class="receipt-transfer">' + instruction + '<strong>' + money.format(amount) +
+      '</strong> to <strong>Clown of Chaos</strong>.<br>Friends Cash <strong>21284082</strong></p>';
+  }
   function showSaleReceipt(record, result) {
     const legacyOwn = record.ownGrow && !record.ownBatch;
     const rows = state.sales.filter(row => !row.deletedAt && row.product !== "rosin" && (legacyOwn ? row.reference === ownReference(record) : row.requestId === record.requestId));
@@ -1613,11 +1619,12 @@
     const gangLabel = mixedPurchase ? "Gang share" : memberPurchase ? "Gang share · 30%" : "Gang share · 15%";
     const kind = own ? "Own grow" : memberPurchase ? "Member purchase" : mixedPurchase ? "Sale / member purchase" : "Sale";
     const boxCount = rows.every(row => row.harvestStock === true) ? rows.reduce((total, row) => total + num(row.allocationBags), 0) / 60 : rows.reduce((total, row) => total + num(row.boxes), 0);
-    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(boxCount, "box", "boxes") + '</p><p>Send ' + money.format(sum("gross")) + ' to Clown of Chaos · Friends Cash <strong>21284082</strong>.</p>' +
+    holder.innerHTML = '<h3>' + kind + (result.saleBatch && result.saleBatch.replayed ? ' confirmed' : ' saved') + '</h3><p>' + quantity(boxCount, "box", "boxes") + '</p>' +
       (own ? '<p>You get <strong>' + money.format(sum("growerPayout") + sum("sellerPayout")) + '</strong> back in grower and seller payouts. Final cost after payouts: <strong>' + money.format(sum("gross") - sum("growerPayout") - sum("sellerPayout")) + '</strong>.</p>' : '') +
       (memberPurchase && growers.get(record.seller) ? '<p>' + esc(record.seller) + ' earns ' + money.format(growers.get(record.seller) / 100) + ' back as a separate grower payout.</p>' : '') + ((memberPurchase || own) ? '<p>These boxes are now yours. Any personal resale profit is yours to keep.</p>' : '') + '<details class="form-details"><summary>See payout breakdown</summary><dl>' +
       Array.from(growers).map(function (entry) { return '<div><dt>' + esc(entry[0]) + ' · grower</dt><dd>' + money.format(entry[1] / 100) + '</dd></div>'; }).join("") +
-      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>' + gangLabel + '</dt><dd>' + money.format(sum("gangPayout") + sum("supplyDeduction")) + '</dd></div></dl></details>';
+      (memberPurchase ? '<div><dt>Buyer</dt><dd>' + esc(Array.from(new Set(rows.map(function (row) { return row.seller; }))).join(", ")) + '</dd></div><div><dt>Seller commission</dt><dd>None</dd></div>' : '<div><dt>' + esc(Array.from(new Set(rows.filter(function (row) { return num(row.sellerPayout) > 0; }).map(function (row) { return row.seller; }))).join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div>') + '<div><dt>' + gangLabel + '</dt><dd>' + money.format(sum("gangPayout") + sum("supplyDeduction")) + '</dd></div></dl></details>' +
+      paymentReminder(sum("gross"), result.saleBatch?.replayed);
     holder.focus();
   }
   function updateSupplyPreview() {
@@ -2063,7 +2070,7 @@
   });
 
   rosinTracker = window.createRosinTracker({
-    request, mutateWith, getState: () => state, esc, money, quantity, nowInput, toast,
+    request, mutateWith, getState: () => state, esc, money, quantity, nowInput, toast, paymentReminder,
     onPendingChange: updateSaveAvailability,
     canWrite: () => Boolean(state.accessCode && !state.busy && snapshotConfirmed && state.capabilities?.rosin && !pendingSale)
   });

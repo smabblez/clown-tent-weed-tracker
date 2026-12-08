@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   window.createRosinTracker = function createRosinTracker(deps) {
-    const { request, mutateWith, getState, canWrite, esc, money, nowInput } = deps;
+    const { request, mutateWith, getState, canWrite, esc, money, nowInput, paymentReminder } = deps;
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const pressForm = $("#rosinPressForm"), saleForm = $("#rosinSaleForm");
@@ -221,8 +221,10 @@
       if (!rows.length) { node.innerHTML = '<h3>Previous entry checked</h3><p>This entry has no active sales. Check History before entering it again.</p>'; node.hidden = false; return; }
       const growers = new Map(); rows.forEach(row => growers.set(row.grower, (growers.get(row.grower) || 0) + Math.round(Number(row.growerPayout || 0)*100)));
       const units = rows.every(row => row.harvestStock === true) ? rows.reduce((total, row) => total + Number(row.allocationBags || 0), 0) / 6 : rows.reduce((total,row) => total + Number(row.quantity || 0),0), members = Array.from(new Set(rows.map(row => row.seller)));
-      node.innerHTML = '<h3>Rosin entry saved</h3><p>' + esc(units + ' rosin recorded' + (units !== record.quantity ? ' after corrections' : '')) + '</p><p class="receipt-transfer">Send <strong>' + money.format(sum("gross")) + '</strong> to <strong>Clown of Chaos</strong> · Friends Cash <strong>21284082</strong></p><details class="form-details"><summary>See payout breakdown</summary><dl>' + Array.from(growers, ([name, cents]) => '<div><dt>' + esc(name) + ' · grower</dt><dd>' + money.format(cents/100) + '</dd></div>').join("") + '<div><dt>' + esc(members.join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div><div><dt>Gang share before supplies</dt><dd>' + money.format(sum("gangPayout")+sum("supplyDeduction")) + '</dd></div></dl></details>' + (rows.every(row => row.memberPurchase) ? '<p>Your personal resale profit is yours to keep.</p>' : '');
+      node.innerHTML = '<h3>Rosin entry saved</h3><p>' + esc(units + ' rosin recorded' + (units !== record.quantity ? ' after corrections' : '')) + '</p><details class="form-details"><summary>See payout breakdown</summary><dl>' + Array.from(growers, ([name, cents]) => '<div><dt>' + esc(name) + ' · grower</dt><dd>' + money.format(cents/100) + '</dd></div>').join("") + '<div><dt>' + esc(members.join(", ")) + ' · seller commission</dt><dd>' + money.format(sum("sellerPayout")) + '</dd></div><div><dt>Gang share before supplies</dt><dd>' + money.format(sum("gangPayout")+sum("supplyDeduction")) + '</dd></div></dl></details>' + (rows.every(row => row.memberPurchase) ? '<p>Your personal resale profit is yours to keep.</p>' : '') +
+        paymentReminder(sum("gross"), data.rosinSale?.replayed);
       node.hidden = false;
+      node.focus();
     }
     async function submit(form) {
       if (saving || !canWrite() || !getState().capabilities?.rosin || storageError) return;
