@@ -977,6 +977,13 @@
       form.supplyItem.value = record.item || "";
       form.supplyQuantity.value = num(record.quantity);
       form.supplyUnitCost.value = num(record.unitCost);
+      delete form.supplyUnitCost.dataset.paperLocked;
+      delete form.supplyUnitCost.dataset.nonPaperCost;
+      if (fixedPaperCost(record.item, record) !== null) {
+        form.supplyUnitCost.dataset.paperLocked = "true";
+        form.supplyUnitCost.dataset.nonPaperCost = "";
+      }
+      syncSupplyPrice(form, true);
       form.supplyNotes.value = record.notes || "";
     } else {
       form.saleDate.value = dateInputValue(record.timestamp);
@@ -1317,6 +1324,11 @@
   function resetEntryForm(form, successfulRecord) {
     if (successfulRecord) rememberEntryDefaults(form, successfulRecord);
     form.reset();
+    if (form.id === "supplyForm") {
+      delete form.unitCost.dataset.paperLocked;
+      delete form.unitCost.dataset.nonPaperCost;
+      form.unitCost.readOnly = false;
+    }
     delete form.dataset.memberChosen;
     delete form.dataset.dateEdited;
     delete form.dataset.draftEdited;
@@ -1627,8 +1639,31 @@
       paymentReminder(sum("gross"), result.saleBatch?.replayed);
     holder.focus();
   }
+  function isPaperItem(value) { return String(value || "").trim().toLowerCase() === "paper"; }
+  function fixedPaperCost(item, originalRecord) {
+    if (!isPaperItem(item)) return null;
+    if (originalRecord && isPaperItem(originalRecord.item) && num(originalRecord.unitCost) !== 35) return null;
+    return 35;
+  }
+  function syncSupplyPrice(form, correction) {
+    const item = correction ? form.supplyItem : form.item;
+    const cost = correction ? form.supplyUnitCost : form.unitCost;
+    const original = correction ? state.supplies.find(row => String(row.id) === String(form.recordId.value)) : null;
+    const fixed = fixedPaperCost(item.value, original);
+    if (fixed !== null) {
+      if (cost.dataset.paperLocked !== "true") cost.dataset.nonPaperCost = cost.value;
+      cost.dataset.paperLocked = "true";
+      cost.value = String(fixed);
+    } else if (cost.dataset.paperLocked === "true") {
+      cost.value = cost.dataset.nonPaperCost || "";
+      delete cost.dataset.paperLocked;
+      delete cost.dataset.nonPaperCost;
+    }
+    cost.readOnly = fixed !== null;
+  }
   function updateSupplyPreview() {
     const form = $("#supplyForm");
+    syncSupplyPrice(form);
     const cents = previewTotalCents(form.quantity.value, form.unitCost.value);
     if (cents === null) {
       $("[data-preview-supply-total]").textContent = "Check amounts";
@@ -1718,13 +1753,15 @@
   $("#supplyForm").addEventListener("submit", async function (event) {
     event.preventDefault();
     const form = event.currentTarget;
+    syncSupplyPrice(form);
     entryTimestamp(form);
     const data = Object.fromEntries(new FormData(form));
     const quantity = num(data.quantity);
-    const unitCost = num(data.unitCost);
+    const item = isPaperItem(data.item) ? "Paper" : data.item;
+    const unitCost = fixedPaperCost(item) ?? num(data.unitCost);
     if (!Number.isInteger(quantity) || quantity < 1) { setFormFeedback(form, "Enter a whole supply quantity.", "error"); return; }
     if (unitCost < 0) { setFormFeedback(form, "Supply cost cannot be negative.", "error"); return; }
-    const ok = await mutate("addSupply", { record: { timestamp: data.date, buyer: data.buyer, item: data.item, quantity: quantity, unitCost: unitCost, notes: data.notes } }, "Saved supplies. " + data.buyer + " is owed " + money.format(quantity * unitCost) + " for this purchase.", form);
+    const ok = await mutate("addSupply", { record: { timestamp: data.date, buyer: data.buyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.notes } }, "Saved supplies. " + data.buyer + " is owed " + money.format(quantity * unitCost) + " for this purchase.", form);
     if (ok) resetEntryForm(form, data);
   });
   $("#saleForm").addEventListener("submit", async function (event) {
@@ -1811,6 +1848,7 @@
   $("#correctionForm").addEventListener("submit", async function (event) {
     event.preventDefault();
     const form = event.currentTarget;
+    if (form.recordType.value === "supply") syncSupplyPrice(form, true);
     const data = Object.fromEntries(new FormData(form));
     if (!String(data.reason || "").trim()) { toast("Add a short correction reason."); return; }
     if (data.recordType === "grow") {
@@ -1822,10 +1860,13 @@
     }
     if (data.recordType === "supply") {
       const quantity = num(data.supplyQuantity);
+      const original = state.supplies.find(row => String(row.id) === String(data.recordId));
+      const item = isPaperItem(data.supplyItem) ? "Paper" : data.supplyItem;
+      const unitCost = fixedPaperCost(item, original) ?? num(data.supplyUnitCost);
       if (!Number.isInteger(quantity) || quantity < 1) { toast("Supply quantity must be a whole number."); return; }
-      if (num(data.supplyUnitCost) < 0) { toast("Supply cost cannot be negative."); return; }
+      if (unitCost < 0) { toast("Supply cost cannot be negative."); return; }
       if (!confirm("Save this supply correction? Changing who paid or the amount will reopen its reimbursement.")) return;
-      const ok = await mutate("updateSupply", { id: data.recordId, reason: data.reason, record: { timestamp: data.supplyDate, buyer: data.supplyBuyer, item: data.supplyItem, quantity: quantity, unitCost: num(data.supplyUnitCost), notes: data.supplyNotes } }, "Supply correction saved to the audit history.");
+      const ok = await mutate("updateSupply", { id: data.recordId, reason: data.reason, record: { timestamp: data.supplyDate, buyer: data.supplyBuyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.supplyNotes } }, "Supply correction saved to the audit history.");
       if (ok) closeCorrection();
       return;
     }
@@ -1870,6 +1911,17 @@
     }
     const growButton = event.target.closest("[data-grow-mode]");
     if (growButton) { chooseGrowMode(growButton.dataset.growMode); return; }
+    const paperButton = event.target.closest("[data-supply-paper]");
+    if (paperButton) {
+      if (state.busy) return;
+      const form = $("#supplyForm");
+      form.item.value = "Paper";
+      setFormFeedback(form, "");
+      updateSupplyPreview();
+      form.quantity.focus();
+      form.quantity.select();
+      return;
+    }
     const harvestShortcut = event.target.closest("[data-after-grow]");
     if (harvestShortcut) {
       if (state.busy) return;
@@ -2037,7 +2089,10 @@
     updateSalePreview();
   });
   $("#correctionForm").saleMemberPurchase.addEventListener("change", updateCorrectionPurchaseMode);
+  $("#correctionForm").supplyItem.addEventListener("input", function () { syncSupplyPrice($("#correctionForm"), true); });
+  $("#correctionForm").supplyItem.addEventListener("change", function () { syncSupplyPrice($("#correctionForm"), true); });
   $("#supplyForm").addEventListener("input", updateSupplyPreview);
+  $("#supplyForm").addEventListener("change", updateSupplyPreview);
   $("#growForm").addEventListener("input", function () {
     $("[data-after-grow]").hidden = true;
     updateGrowPreview();
