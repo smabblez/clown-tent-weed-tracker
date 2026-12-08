@@ -125,7 +125,7 @@
       options(saleForm.elements.strain, saleRows.map(row => row.strain), harvestSale() ? "Any strain" : "Any ready rosin", pendingSale ? pendingSale.strain || "" : harvestSale() ? saleForm.elements.strain.value || undefined : undefined);
       options(pressForm.elements.grower, stock(pressForm.elements.strain.value).filter(row => Number(row.bags) > 0).map(row => row.grower), "Use available growers", pendingPress?.grower);
       options(saleForm.elements.seller, state.members || [], "Choose a member", pendingSale?.seller);
-      if (!pendingSale && (state.memberName !== lastHomeMember || !saleForm.elements.seller.value) && (state.members || []).includes(state.memberName)) saleForm.elements.seller.value = state.memberName;
+      if (!pendingSale && (state.memberName !== lastHomeMember || !saleForm.elements.seller.value && !saleForm.dataset.memberChosen) && (state.members || []).includes(state.memberName)) saleForm.elements.seller.value = state.memberName;
       lastHomeMember = state.memberName || "";
       const selected = pendingSale?.preferredGrowers || $$("[data-rosin-preferred]:checked", saleForm).map(node => node.value);
       const eligible = saleStock(saleForm.elements.strain.value).filter(row => Number(row.ready) > 0);
@@ -275,6 +275,7 @@
       form.addEventListener("change", event => {
         if (savedPending || saving) return;
         if (form === saleForm) form.dataset.draftEdited = "true";
+        if (form === saleForm && event.target.name === "seller") form.dataset.memberChosen = "true";
         if (form === saleForm && event.target.name === "mode") { form.elements.unitPrice.value = form.elements.mode.value === "member" ? String(MEMBER_PRICE) : customerPrice; if (form.elements.mode.value !== "member") { stockMode = "auto"; chosenGrowers = []; } }
         if (form === saleForm && event.target.matches?.("[data-rosin-member-preferred]")) chosenGrowers = $$("[data-rosin-member-preferred]:checked", saleForm).map(input => input.value);
         if (form === pressForm && ["strain","grower"].includes(event.target.name)) delete form.dataset.quantityEdited;
@@ -287,7 +288,7 @@
     $$("[data-rosin-stock-mode]").forEach(button => button.addEventListener("click", () => { if (savedPending || saving || !harvestSale() || saleForm.elements.mode.value !== "member") return; stockMode = button.dataset.rosinStockMode; saleForm.dataset.draftEdited = "true"; render(); }));
     function reset() {
       generation++; saving = false; lastHomeMember = ""; customerPrice = String(suggestedCustomerPrice()); stockMode = "auto"; chosenGrowers = [];
-      forms.forEach(form => { form.reset(); delete form.dataset.draftEdited; delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
+      forms.forEach(form => { form.reset(); delete form.dataset.draftEdited; delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; delete form.dataset.memberChosen; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
       $("[data-rosin-growers]").replaceChildren(); $("[data-rosin-receipt]").replaceChildren(); $("[data-rosin-receipt]").hidden = true;
       $("[data-rosin-press-preview]").textContent = ""; $("[data-rosin-sale-stock]").textContent = "";
       for (const name of ["gross","grower","seller","gang"]) $("[data-rosin-" + name + "]").textContent = money.format(0);
