@@ -171,3 +171,41 @@ table{font-size:.9375rem}th{font-size:.8125rem;letter-spacing:.04em}td small{fon
   font-size: 1rem;
 }
 .receipt-transfer strong { color: #d0ffac; }
+
+/* Each member has one expandable statement, with whole-sale context and saved shares. */
+.member-statements{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr))}
+.member-statement{display:block;min-width:0;padding:0;overflow:hidden;scroll-margin-top:155px}
+.member-statement>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1rem;min-height:84px;padding:1rem;list-style:none;color:var(--text)}
+.member-statement>summary::-webkit-details-marker{display:none}
+.member-statement>summary:focus-visible{outline:3px solid var(--gold);outline-offset:-3px;border-radius:11px}
+.member-statement .statement-member-name{position:relative;padding-left:1.5rem;color:var(--text);min-width:0}
+.statement-member-name::before{position:absolute;left:0;top:.05rem;content:"+";color:var(--green);font-size:1.25rem;font-weight:700}
+.member-statement[open] .statement-member-name::before{content:"−"}
+.statement-member-name>strong{display:block;font-size:1.1rem;overflow-wrap:anywhere}
+.statement-member-name>small,.statement-balance>small{display:block;margin-top:.25rem;color:var(--muted);font-size:.8125rem;line-height:1.35}
+.statement-balance{text-align:right;min-width:0}
+.statement-balance>strong{display:block;margin-top:.25rem;color:var(--green);font-size:1.5rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.member-statement-body{padding:0 1rem 1rem;border-top:1px solid var(--line)}
+.member-statement .statement-summary{padding:.7rem 0;border-bottom:1px solid var(--line)}
+.member-statement .statement-summary>div{font-size:.875rem;line-height:1.4}
+.member-statement .statement-summary dt{color:var(--muted)}
+.member-statement .statement-summary dd{font-variant-numeric:tabular-nums}
+.statement-section{margin-top:1.2rem}
+.statement-section>h3{margin:0 0 .6rem;font-size:1rem}
+.statement-category{margin:1rem 0 .5rem;color:var(--muted);font-size:.75rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.statement-entry{min-width:0;margin-top:.65rem;padding:.9rem;border:1px solid #32442b;border-radius:10px;background:#111c11}
+.statement-entry-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.3rem .8rem}
+.statement-entry-heading h4{margin:0;color:#eff8e8;font-size:1.0625rem}
+.statement-entry-heading>strong{color:var(--muted);font-size:.875rem;font-weight:600;font-variant-numeric:tabular-nums}
+.statement-context,.statement-note{margin:.5rem 0;color:var(--muted);font-size:.8125rem;line-height:1.5;overflow-wrap:anywhere}
+.statement-contribution{margin:.75rem 0;padding:.6rem .7rem;border-left:3px solid var(--green);background:#1c2c16;color:#d0edba;font-size:.9375rem;font-weight:700;line-height:1.45}
+.member-statement .statement-role-amounts>div{gap:.75rem;padding:.6rem 0;border-bottom:1px solid #2c3b26;font-size:.9375rem;line-height:1.4}
+.statement-role-amounts dt{min-width:0}.statement-role-amounts dt>small{display:block;margin-top:.2rem;color:var(--muted);font-size:.8125rem;line-height:1.5}
+.statement-role-amounts dd{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.statement-entry-total{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:.35rem .8rem;margin-top:.8rem;line-height:1.5}
+.member-statement .statement-entry-total>span{font-size:.875rem}.statement-entry-total strong{color:var(--text);font-variant-numeric:tabular-nums}
+.member-statement .statement-entry-total>.due{color:var(--orange)}.member-statement .statement-entry-total>.paid{color:var(--green)}
+.statement-link{display:block;width:fit-content;min-height:44px;margin:.35rem 0 0;padding:.6rem 0;line-height:1.4;text-decoration:underline;text-underline-offset:3px}
+.statement-link:focus-visible{outline:3px solid var(--gold);outline-offset:2px;border-radius:4px}
+@media(max-width:900px){.member-statements{grid-template-columns:1fr}}
+@media(max-width:420px){.member-statement>summary{padding:.9rem;gap:.6rem}.member-statement-body{padding:0 .75rem .75rem}.statement-entry{padding:.75rem}.statement-balance>strong{font-size:1.3rem}.statement-entry-total{align-items:flex-start;flex-direction:column;gap:.1rem}}

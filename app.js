@@ -42,6 +42,8 @@
   let displayedPayoutGroups = new Map();
   let checkoutCorrection = null;
   let pendingCheckoutCorrection = readPendingCheckoutCorrection();
+  let statementDeepLinkUsed = false;
+  let statementRenderKey = "";
 
   function clearSnapshot() {
     try { sessionStorage.removeItem(SNAPSHOT_KEY); } catch (_) {}
@@ -562,31 +564,60 @@
     const recovered = state.sales.reduce(function (sum, row) { return sum + num(row.supplyDeduction); }, 0);
     return { purchased: rounded(purchased), recovered: rounded(recovered), outstanding: Math.max(0, rounded(purchased - recovered)) };
   }
-  function memberStatements() {
-    const people = new Map();
-    state.sales.forEach(function (sale) {
-      const grower = people.get(sale.grower) || { name: sale.grower, earned: 0, supplies: 0, paid: 0, due: 0 };
-      grower.earned += num(sale.growerPayout);
-      if (sale.growerPaidAt) grower.paid += num(sale.growerPayout); else grower.due += num(sale.growerPayout);
-      people.set(sale.grower, grower);
-      if (num(sale.sellerPayout) > 0) {
-        const seller = people.get(sale.seller) || { name: sale.seller, earned: 0, supplies: 0, paid: 0, due: 0 };
-        seller.earned += num(sale.sellerPayout);
-        if (sale.sellerPaidAt) seller.paid += num(sale.sellerPayout); else seller.due += num(sale.sellerPayout);
-        people.set(sale.seller, seller);
-      }
+  function memberStatementDetails() {
+    const people = new Map(), cents = value => Math.round(num(value) * 100);
+    const person = name => {
+      if (!people.has(name)) people.set(name,{name:name,earned:0,supplies:0,paid:0,due:0,sales:[],supplyItems:[]});
+      return people.get(name);
+    };
+    const status = (paid,due) => due > 0 ? paid > 0 ? "partial" : "unpaid" : "paid";
+    const groupKey = row => JSON.stringify([row.saleGroupId || row.id,row.weekId || ""]);
+    const voided = new Set(state.sales.filter(row => row.deletedAt).map(groupKey));
+    const weeks = new Map(state.weeks.map(row => [row.id,row.label]));
+    groupedSales(state.sales.filter(row => !row.deletedAt)).forEach(function (group) {
+      const lines = group.saleLines || [group], shares = new Map(), rosin = group.product === "rosin", divisor = rosin ? 6 : 60;
+      const roleShare = (name,role,amount,paidAt) => {
+        if (!name || amount <= 0) return;
+        if (!shares.has(name)) shares.set(name,{grower:{earned:0,paid:0,due:0},seller:{earned:0,paid:0,due:0}});
+        const share = shares.get(name)[role]; share.earned += amount; share[paidAt ? "paid" : "due"] += amount;
+      };
+      lines.forEach(row => { roleShare(row.grower,"grower",cents(row.growerPayout),row.growerPaidAt); roleShare(row.seller,"seller",cents(row.sellerPayout),row.sellerPaidAt); });
+      const unitsFor = rows => rows.reduce((sum,row) => sum + (row.harvestStock === true ? num(row.allocationBags) / divisor : rosin ? num(row.quantity) : num(row.boxes)),0);
+      const allHarvest = lines.every(row => row.harvestStock === true);
+      const totalBags = allHarvest ? lines.reduce((sum,row) => sum + num(row.allocationBags),0) : 0;
+      const units = allHarvest ? totalBags / divisor : unitsFor(lines);
+      const unitLabel = rosin ? "rosin" : units === 1 ? "box" : "boxes";
+      const gross = lines.reduce((sum,row) => sum + cents(row.gross),0) / 100;
+      shares.forEach(function (roles,name) {
+        const ownLines = lines.filter(row => row.grower === name);
+        const ownBags = allHarvest ? ownLines.reduce((sum,row) => sum + num(row.allocationBags),0) : 0;
+        const contributed = allHarvest ? ownBags / divisor : unitsFor(ownLines);
+        const contributionText = !ownLines.length ? "" : allHarvest && !Number.isInteger(contributed) ? "Contributed " + quantity(ownBags,"bag","bags") + " of " + number.format(totalBags) + " used" : "Grew " + number.format(contributed) + " of " + number.format(units) + " " + unitLabel;
+        const earned = roles.grower.earned + roles.seller.earned, paid = roles.grower.paid + roles.seller.paid, due = roles.grower.due + roles.seller.due;
+        const item = {key:groupKey(group),saleGroupId:group.saleGroupId || group.id,timestamp:group.timestamp,weekId:group.weekId || "",weekLabel:weeks.get(group.weekId) || "",product:rosin ? "rosin" : "box",quantity:units,quantityText:quantity(units,rosin ? "rosin" : "box",rosin ? "rosin" : "boxes"),gross:gross,sellerName:group.seller,kind:saleKind(group),memberPurchase:group.memberPurchase === true,strain:group.strain,reference:group.reference || "",contributionText:contributionText,contributedQuantity:contributed,contributionBags:ownBags,allocationBags:totalBags,earned:earned/100,paid:paid/100,due:due/100,status:status(paid,due),remainingOnly:voided.has(groupKey(group)) || lines.some(row => num(row.requestRowCount) > lines.length)};
+        ["grower","seller"].forEach(role => { item[role] = Object.fromEntries(Object.entries(roles[role]).map(([key,value]) => [key,value/100])); });
+        const growerBasis = ownLines.reduce((sum,row) => sum + cents(row.gross),0), sellerBasis = lines.filter(row => row.seller === name).reduce((sum,row) => sum + cents(row.gross),0);
+        item.growerBasis = growerBasis / 100; item.sellerBasis = sellerBasis / 100;
+        item.growerRate = growerBasis > 0 && roles.grower.earned === Math.round(growerBasis * 70 / 100) ? 70 : null;
+        item.sellerRate = sellerBasis > 0 && roles.seller.earned > 0 && roles.seller.earned === Math.round(sellerBasis * 15 / 100) ? 15 : null;
+        if (allHarvest && !group.memberPurchase && !group.mixedPurchase) item.kind = "Customer sale";
+        const row = person(name); row.earned += earned; row.paid += paid; row.due += due; row.sales.push(item);
+      });
     });
-    state.supplies.forEach(function (supply) {
-      const amount = num(supply.total || num(supply.quantity) * num(supply.unitCost));
-      const buyer = people.get(supply.buyer) || { name: supply.buyer, earned: 0, supplies: 0, paid: 0, due: 0 };
-      buyer.supplies += amount;
-      if (supply.paidAt) buyer.paid += amount; else buyer.due += amount;
-      people.set(supply.buyer, buyer);
+    state.supplies.filter(row => !row.deletedAt).forEach(function (supply) {
+      const amount = cents(supply.total === undefined || supply.total === null || supply.total === "" ? num(supply.quantity) * num(supply.unitCost) : supply.total);
+      if (!supply.buyer || amount <= 0) return;
+      const paid = supply.paidAt ? amount : 0, due = amount - paid, row = person(supply.buyer);
+      row.supplies += amount; row.paid += paid; row.due += due;
+      row.supplyItems.push({id:supply.id,timestamp:supply.timestamp,item:supply.item,quantity:num(supply.quantity),unitCost:num(supply.unitCost),notes:supply.notes || "",total:amount/100,paid:paid/100,due:due/100,status:status(paid,due)});
     });
+    const order = (a,b) => Number(b.due > 0) - Number(a.due > 0) || (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
     return Array.from(people.values()).map(function (row) {
-      ["earned", "supplies", "paid", "due"].forEach(function (key) { row[key] = rounded(row[key]); });
-      return row;
-    }).sort(function (a, b) { return b.due - a.due || b.earned - a.earned; });
+      ["earned","supplies","paid","due"].forEach(key => { row[key] /= 100; }); row.sales.sort(order); row.supplyItems.sort(order); return row;
+    }).sort((a,b) => b.due - a.due || b.earned - a.earned || a.name.localeCompare(b.name));
+  }
+  function memberStatements() {
+    return memberStatementDetails().map(({name,earned,supplies,paid,due}) => ({name:name,earned:earned,supplies:supplies,paid:paid,due:due}));
   }
   function groupedSales(sales) {
     const groups = new Map();
@@ -845,14 +876,65 @@
         return '<article class="manager-member-payout"><div class="manager-member-heading"><label class="manager-member-select"><input type="checkbox" data-select-member="' + name + '" aria-label="Select all payouts for ' + name + '"><span>' + name + '</span></label><div class="manager-member-total"><small>Total owed</small><strong>' + money.format(person.total) + '</strong></div></div>' +
           '<dl class="manager-payout-split"><div><dt>Grower</dt><dd>' + money.format(person.grower) + '</dd></div><div><dt>Seller</dt><dd>' + money.format(person.seller) + '</dd></div><div><dt>Supplies</dt><dd>' + money.format(person.supplies) + '</dd></div></dl>' +
           '<button class="button primary manager-mark-paid" type="button" data-pay-member="' + name + '" aria-label="Mark ' + name + "'s " + money.format(person.total) + ' as paid" disabled>Mark paid · ' + money.format(person.total) + '</button>' +
+          '<a class="text-button statement-link" href="?member=' + encodeURIComponent(person.name) + '#payouts" data-view-statement="' + name + '">View statement</a>' +
           (person.items.length > MAX_PAYOUT_ITEMS ? '<p class="payout-limit-note">More than 500 entries. Select up to 500 in Breakdown.</p>' : "") +
           '<details class="manager-payout-breakdown"><summary>Breakdown · ' + quantity(person.items.length, "entry", "entries") + '</summary><div class="manager-entry-list">' + rows + '</div></details></article>';
       }).join("") + '</div>';
     updatePayoutSelection();
   }
+  function statementSaleMarkup(item) {
+    const partial = item.status === "partial", both = item.grower.earned > 0 && item.seller.earned > 0;
+    const basis = role => {
+      const amount = item[role + "Basis"], rate = item[role + "Rate"];
+      return amount > 0 ? (rate ? rate + "% of " : "Recorded ") + money.format(amount) + (role === "grower" ? " in stock sales" : " in sales") : "";
+    };
+    const roleRow = (label,role,name) => role.earned <= 0 ? "" : '<div><dt>' + label + (basis(name) ? '<small>' + basis(name) + '</small>' : '') + (partial ? '<small>' + (role.paid > 0 ? 'Paid ' + money.format(role.paid) : '') + (role.paid > 0 && role.due > 0 ? ' · ' : '') + (role.due > 0 ? 'Still owed ' + money.format(role.due) : '') + '</small>' : '') + '</dt><dd>' + money.format(role.earned) + '</dd></div>';
+    const roleName = item.grower.earned > 0 ? "grower" : "seller";
+    const roles = both || partial ? '<dl class="statement-role-amounts">' + roleRow('Grower earnings',item.grower,"grower") + roleRow('Seller commission',item.seller,"seller") + '</dl>' : basis(roleName) ? '<p class="statement-note">' + (roleName === "grower" ? 'Grower share: ' : 'Seller commission: ') + basis(roleName) + '</p>' : '';
+    const label = both ? "Earned" : roleName === "grower" ? "Grower earnings" : "Seller commission";
+    const total = partial ? '<span>Earned <strong>' + money.format(item.earned) + '</strong> · Paid ' + money.format(item.paid) + '</span><span class="due">Still owed ' + money.format(item.due) + '</span>' : '<span class="' + (item.due > 0 ? 'due' : 'paid') + '">' + label + ' · ' + (item.due > 0 ? 'still owed ' : 'paid ') + '<strong>' + money.format(item.earned) + '</strong></span>';
+    return '<article class="statement-entry" data-statement-sale="' + esc(item.key) + '"><div class="statement-entry-heading"><h4>' + esc(item.quantityText) + '</h4><strong>' + money.format(item.gross) + ' sale</strong></div><p class="statement-context">' + esc(formatDate(item.timestamp)) + (item.weekLabel ? ' · ' + esc(item.weekLabel) : '') + '<br>' + esc(item.kind) + ' · ' + (item.memberPurchase ? 'Buyer: ' : 'Seller: ') + esc(item.sellerName) + (item.strain ? ' · ' + esc(item.strain) : '') + '</p>' + (item.remainingOnly ? '<p class="statement-note">Remaining active entries after a void.</p>' : '') + (item.contributionText ? '<p class="statement-contribution">' + esc(item.contributionText) + '</p>' : '') + roles + (item.memberPurchase ? '<p class="statement-note">Member purchase · no seller commission.</p>' : '') + '<div class="statement-entry-total">' + total + '</div>' + (item.reference ? '<p class="statement-note">Reference: ' + esc(item.reference) + '</p>' : '') + '</article>';
+  }
+  function statementSupplyMarkup(item) {
+    return '<article class="statement-entry statement-supply" data-statement-supply="' + esc(item.id) + '"><div class="statement-entry-heading"><h4>' + esc(item.item) + '</h4><strong>' + money.format(item.total) + '</strong></div><p class="statement-context">' + esc(formatDate(item.timestamp)) + ' · ' + number.format(item.quantity) + ' × ' + money.format(item.unitCost) + '</p><div class="statement-entry-total"><span>Supply reimbursement</span><span class="' + (item.due > 0 ? 'due' : 'paid') + '">' + (item.due > 0 ? 'Still owed ' + money.format(item.due) : 'Paid ' + money.format(item.paid)) + '</span></div>' + (item.notes ? '<p class="statement-note">' + esc(item.notes) + '</p>' : '') + '</article>';
+  }
+  function renderMemberStatements(statements,openMember) {
+    const holder = $("#memberPayouts");
+    let linked = openMember || "";
+    if (!statementDeepLinkUsed && snapshotConfirmed && state.accessCode) {
+      try { const name = new URLSearchParams(location.search || "").get("member"); if (name && statements.some(row => row.name === name)) { linked = linked || name; statementDeepLinkUsed = true; } } catch (_) {}
+    }
+    const key = JSON.stringify(statements);
+    if (key === statementRenderKey) {
+      if (linked) $$('[data-member-statement]',holder).forEach(node => { if (node.dataset.memberStatement === linked) node.open = true; });
+      return;
+    }
+    const open = new Set($$('[data-member-statement]',holder).filter(node => node.open).map(node => node.dataset.memberStatement));
+    if (linked) open.add(linked);
+    const section = (row,unpaid) => {
+      const sales = row.sales.filter(item => (item.due > 0) === unpaid), supplies = row.supplyItems.filter(item => (item.due > 0) === unpaid);
+      if (!sales.length && !supplies.length) return "";
+      return '<section class="statement-section"><h3>' + (unpaid ? 'Still owed' : 'Paid history') + '</h3>' + (sales.length ? '<p class="statement-category">Sales</p>' + sales.map(statementSaleMarkup).join('') : '') + (supplies.length ? '<p class="statement-category">Supplies</p>' + supplies.map(statementSupplyMarkup).join('') : '') + '</section>';
+    };
+    holder.innerHTML = statements.length ? '<div class="member-payout-cards member-statements">' + statements.map(function (row) {
+      return '<details class="member-payout-card member-statement" data-member-statement="' + esc(row.name) + '"' + (open.has(row.name) ? ' open' : '') + '><summary><span class="statement-member-name"><strong>' + esc(row.name) + '</strong><small>Sales and supplies</small></span><span class="statement-balance"><small>' + (row.due > 0 ? 'Still owed' : 'Paid in full') + '</small><strong>' + money.format(row.due) + '</strong></span></summary><div class="member-statement-body"><dl class="statement-summary"><div><dt>Sales earned</dt><dd>' + money.format(row.earned) + '</dd></div><div><dt>Supply reimbursements</dt><dd>' + money.format(row.supplies) + '</dd></div><div><dt>Already paid</dt><dd>' + money.format(row.paid) + '</dd></div></dl>' + section(row,true) + section(row,false) + '</div></details>';
+    }).join('') + '</div>' : empty("No recorded payouts yet.");
+    statementRenderKey = key;
+  }
+  function openMemberStatement(name) {
+    const statements = memberStatementDetails();
+    if (!statements.some(row => row.name === name)) return false;
+    showView("payouts");
+    history.replaceState(null,"","?member=" + encodeURIComponent(name) + "#payouts");
+    statementDeepLinkUsed = true;
+    renderMemberStatements(statements,name);
+    const details = $$('[data-member-statement]',$("#memberPayouts")).find(node => node.dataset.memberStatement === name);
+    if (details) { $("summary",details)?.focus({preventScroll:true}); details.scrollIntoView({block:"start",behavior:"instant"}); }
+    return true;
+  }
   function renderPayouts() {
     const summary = payoutSummary();
-    const statements = memberStatements();
+    const statements = memberStatementDetails();
     const growerOwed = summary.people.reduce(function (sum, row) { return sum + row.grower; }, 0);
     const sellerOwed = summary.people.reduce(function (sum, row) { return sum + row.seller; }, 0);
     $("#payoutMetrics").innerHTML = [
@@ -862,9 +944,7 @@
       metric("Total owed to members", money.format(growerOwed + sellerOwed + summary.suppliesDue), summary.people.length + " members"),
       metric("Net gang earnings", money.format(gangEarnings().net), "Gang share minus all supply costs this wave")
     ].join("");
-    $("#memberPayouts").innerHTML = statements.length ? '<div class="member-payout-cards">' + statements.map(function (row) {
-      return '<article class="member-payout-card"><div><h3>' + esc(row.name) + '</h3><span>' + (row.due > 0 ? 'Still owed' : 'Paid in full') + '</span></div><strong>' + money.format(row.due) + '</strong><details><summary>Breakdown</summary><dl><div><dt>Sales earned</dt><dd>' + money.format(row.earned) + '</dd></div><div><dt>Supply purchases</dt><dd>' + money.format(row.supplies) + '</dd></div><div><dt>Already paid</dt><dd>' + money.format(row.paid) + '</dd></div></dl></details></article>';
-    }).join("") + '</div>' : empty("No payouts owed.");
+    renderMemberStatements(statements);
     renderManagerPayoutQueue();
   }
   function renderLedger() {
@@ -2091,6 +2171,8 @@
     if (await mutate("upsertConfig", { kind: "strain", name: name, price: num(data.price) }, name + " added to the product list.")) form.reset();
   });
   document.addEventListener("click", async function (event) {
+    const statementLink = event.target.closest("[data-view-statement]");
+    if (statementLink) { event.preventDefault?.(); openMemberStatement(statementLink.dataset.viewStatement); return; }
     const visibilityButton = event.target.closest("[data-password-toggle]");
     if (visibilityButton) {
       const input = document.getElementById(visibilityButton.dataset.passwordToggle);
