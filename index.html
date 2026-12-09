@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261208.6">
+  <link rel="stylesheet" href="styles.css?v=20261209.1">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -58,7 +58,7 @@
       </div>
       <div class="quick-actions" aria-label="Choose what to log">
         <button class="quick-action quick-grow" type="button" data-go="intake"><strong data-grow-label>Grow/Press</strong><span data-grow-help>Trimmings or rosin</span></button>
-        <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Sell</strong><span>Rosin or boxes</span></button>
+        <button class="quick-action quick-sale" type="button" data-go="sales"><strong>Sell</strong><span data-orders-home>Rosin or boxes</span></button>
         <button class="quick-action quick-supply" type="button" data-go="supplies"><strong>Supplies</strong><span>Record costs</span></button>
       </div>
       <aside class="week-bar" aria-label="Active tracking week">
@@ -91,7 +91,7 @@
       <article class="panel crew-panel" aria-labelledby="crew-title">
         <div class="panel-heading"><div><p class="eyebrow">THIS WAVE'S CREW</p><h2 id="crew-title">Current roster <span class="roster-count" data-roster-count>0</span></h2></div></div>
         <ul class="crew-list" id="crewRoster"></ul>
-        <div class="split-summary" aria-label="Customer sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Members pay $300 per rosin or $3,000 per box, including their own grow. No seller commission: 70% goes to whoever grew the stock, 30% to the gang. Supplies come from the gang share. One trimming makes 4 bags; 6 bags make 1 rosin; 60 bags make 1 box.</p></div>
+        <div class="split-summary" aria-label="Customer sale payout rules"><p><strong>70%</strong><span>Grower</span></p><p><strong>15%</strong><span>Seller</span></p><p><strong>15%</strong><span>Gang share</span></p><p class="split-note">Members pay $400 per rosin or $4,000 per box, including their own grow. No seller commission: 70% goes to whoever grew the stock, 30% to the gang. Supplies come from the gang share. One trimming makes 4 bags; 6 bags make 1 rosin; 60 bags make 1 box.</p></div>
       </article>
     </section>
 
@@ -159,8 +159,32 @@
     <section class="view" data-view-panel="sales" aria-labelledby="sell-title" hidden>
       <div class="page-heading compact"><h1 id="sell-title">Sell</h1></div>
       <div class="sale-product-switch" role="group" aria-label="Product"><button type="button" data-sale-product="rosin" aria-pressed="true">Rosin</button><button type="button" data-sale-product="boxes" aria-pressed="false">Boxes</button></div>
-      <details class="sale-guide"><summary>Price guide</summary><p class="entry-hint sale-price-equivalence" data-retail-equivalence>1 box = 10 rosin. Either costs $5,000 at the standard customer price or $3,000 for members.</p></details>
+      <details class="sale-guide"><summary>Price guide</summary><p class="entry-hint sale-price-equivalence" data-retail-equivalence>1 box = 10 rosin. Either costs $6,500 at the standard customer price or $4,000 for members.</p></details>
       <p class="entry-hint sale-product-pending" data-sale-product-pending hidden>Check the unfinished entry before switching products.</p>
+      <section class="panel orders-panel" data-orders-panel aria-labelledby="orders-heading" hidden>
+        <div class="panel-heading orders-heading">
+          <div><h2 id="orders-heading">Pending orders</h2><p class="entry-hint" data-orders-summary aria-live="polite"></p></div>
+          <div class="order-actions"><button type="button" class="text-button" data-action="refresh" aria-label="Refresh orders">Refresh</button><button class="button secondary" type="button" data-order-new aria-expanded="false" aria-controls="order-entry">Add order</button></div>
+        </div>
+        <form id="order-entry" class="tracker-form order-entry" data-order-form hidden>
+          <div class="field-grid two">
+            <label><span>Order for</span><select name="kind"><option value="customer">Customer</option><option value="member">Member</option></select></label>
+            <label data-order-customer><span>Customer name</span><input name="customer" maxlength="80" autocomplete="off" required></label>
+            <label data-order-member hidden><span>Member name</span><select name="buyer" disabled><option value="">Choose a member</option></select></label>
+          </div>
+          <div class="field-grid two">
+            <label><span>Product</span><select name="product"><option value="rosin">Rosin</option><option value="box">Boxes</option></select></label>
+            <label><span>Quantity ordered</span><input name="quantity" type="number" inputmode="numeric" min="1" step="1" required></label>
+          </div>
+          <label><span>Note (optional)</span><input name="notes" maxlength="200" placeholder="Pickup time or contact details"></label>
+          <p class="entry-hint">Stock and payouts update when a sale is logged.</p>
+          <div class="order-actions"><button class="button primary" type="submit">Save order</button><button type="button" class="text-button" data-order-dismiss>Close</button></div>
+          <p class="form-feedback" data-form-feedback role="status" hidden></p>
+        </form>
+        <div class="order-list" data-order-list></div>
+        <details class="order-history" data-order-history hidden><summary>Order history</summary><div data-order-closed></div></details>
+        <div class="order-selected" data-order-selected hidden><strong data-order-selected-label></strong><button type="button" class="text-button" data-order-unlink>Switch to regular sale</button></div>
+      </section>
       <div data-rosin-sale>
       <h2 class="sr-only" id="rosin-sales-title">Rosin</h2>
       <div class="form-layout rosin-sale-layout">
@@ -169,14 +193,14 @@
           <div class="sale-person-fields"><label><span>Sale type</span><select name="mode"><option value="customer">Customer</option><option value="member">Member</option></select></label>
           <label><span data-rosin-person-label>Seller</span><select name="seller" required><option value="">Choose a member</option></select></label></div>
           <fieldset class="member-stock-choice" data-rosin-member-stock hidden><legend>Stock for this purchase</legend><div class="member-stock-modes"><button type="button" data-rosin-stock-mode="auto" aria-pressed="true">Oldest</button><button type="button" data-rosin-stock-mode="my" aria-pressed="false">My harvest</button><button type="button" data-rosin-stock-mode="choose" aria-pressed="false">Choose growers</button></div><p data-rosin-stock-selection></p><div class="rosin-grower-options" data-rosin-member-growers hidden></div></fieldset>
-          <div class="sale-rate"><p data-rosin-price-display aria-live="polite">$500 per rosin</p><details class="custom-price" data-rosin-price-details><summary>Change price</summary><label><span>Price per rosin</span><input name="unitPrice" type="number" min="0.01" step="0.01" inputmode="decimal" value="500" required></label></details></div>
+          <div class="sale-rate"><p data-rosin-price-display aria-live="polite">$650 per rosin</p><details class="custom-price" data-rosin-price-details><summary>Change price</summary><label><span data-rosin-price-label>Price per rosin · minimum $400</span><input name="unitPrice" type="number" min="400" step="0.01" inputmode="decimal" value="650" required></label></details></div>
           <div class="sale-quantity-row"><label><span>Rosin sold</span><input name="quantity" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label><button class="button secondary rosin-ten" type="button" data-rosin-ten>10 rosin</button></div>
           <p class="entry-hint rosin-stock-hint" data-rosin-sale-stock aria-live="polite"></p>
           <section class="payout-preview entry-preview" aria-label="Estimated rosin payment"><p class="eyebrow">Amount to send</p><h2 data-rosin-gross aria-live="polite">$0</h2><details class="form-details split-details"><summary>Payout breakdown</summary><dl><dt>Growers · 70%</dt><dd data-rosin-grower>$0</dd><dt data-rosin-seller-label>Seller · 15%</dt><dd data-rosin-seller>$0</dd><dt data-rosin-gang-label>Gang share · 15%</dt><dd data-rosin-gang>$0</dd></dl><p class="entry-hint">Supply costs come from the gang share.</p></details></section>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <div class="sale-receipt" data-rosin-receipt tabindex="-1" aria-live="polite" hidden></div>
           <button class="button sale full" type="submit">Save rosin sale</button>
-          <details class="form-details"><summary>Stock, date and note <span>optional</span></summary><div class="form-details-fields"><label><span>Strain</span><select name="strain"><option value="">Any ready rosin</option></select></label><p class="entry-hint" data-rosin-stock-help>Oldest finished stock is used first. Choose growers below to use their stock first.</p><p class="entry-hint" data-rosin-member-note hidden>No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If all 10 rosin are yours, you get $2,100 back; final cost is $900.</p><div class="rosin-grower-options" data-rosin-growers></div><label><span>Date and time</span><input name="date" type="datetime-local" required></label><label><span>Sale note <i>optional</i></span><input name="reference" maxlength="80" placeholder="Buyer or receipt note"></label></div></details>
+          <details class="form-details"><summary>Stock, date and note <span>optional</span></summary><div class="form-details-fields"><label><span>Strain</span><select name="strain"><option value="">Any ready rosin</option></select></label><p class="entry-hint" data-rosin-stock-help>Oldest finished stock is used first. Choose growers below to use their stock first.</p><p class="entry-hint" data-rosin-member-note hidden>No seller commission. Grower payouts follow the stock used. Any grower share from a member's own stock is paid separately.</p><div class="rosin-grower-options" data-rosin-growers></div><label><span>Date and time</span><input name="date" type="datetime-local" required></label><label><span>Sale note <i>optional</i></span><input name="reference" maxlength="80" placeholder="Buyer or receipt note"></label></div></details>
         </form>
       </div>
       </div>
@@ -217,7 +241,7 @@
           <button class="button sale full" type="submit">Save sale</button>
           <details class="form-details"><summary>Stock, date and note <span>optional</span></summary><div class="form-details-fields" id="saleOptions">
             <p class="entry-hint" data-sale-help>Each box uses 60 raw bags from one grower and strain.</p>
-            <p class="entry-hint" data-box-member-hint hidden>No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If the whole box is yours, you get $2,100 back; final cost is $900.</p>
+            <p class="entry-hint" data-box-member-hint hidden>No seller commission. Grower payouts follow the stock used. Any grower share from a member's own stock is paid separately.</p>
             <label><span>Date and time</span><input name="date" type="datetime-local" required></label>
             <label><span>Sale note <i>optional</i></span><input name="reference" type="text" maxlength="80" placeholder="Buyer or receipt note"></label>
           </div></details>
@@ -261,6 +285,7 @@
         <article class="panel"><div class="panel-heading"><div><p class="eyebrow">ROSTER</p><h2>Members</h2></div></div><form class="inline-form" id="memberForm"><label><span class="sr-only">New member name</span><input name="name" maxlength="40" placeholder="New member name" required></label><button class="button primary" type="submit">Add</button></form><div class="chip-list" id="memberList"></div></article>
         <article class="panel"><div class="panel-heading"><div><p class="eyebrow">PRODUCT LIST</p><h2>Strains and prices</h2></div></div><form class="inline-form strain-form" id="strainForm"><label><span class="sr-only">New strain</span><input name="name" maxlength="60" placeholder="Strain name" required></label><label><span class="sr-only">Price per box</span><input name="price" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Price" required></label><button class="button primary" type="submit">Add</button></form><div class="strain-list" id="strainList"></div></article>
       </div>
+      <article class="panel"><div class="panel-heading"><div><p class="eyebrow">NEW SALES</p><h2>Customer price</h2></div></div><form id="pricingForm" class="tracker-form"><label><span>Default price per rosin</span><input name="customerRosinPrice" type="number" min="400" step="0.01" inputmode="decimal" value="650" required></label><p class="entry-hint" data-pricing-box-price>$6,500 per box / 10 rosin</p><p class="entry-hint">Crew can enter an actual customer price in Sell, down to $400 per rosin or $4,000 per box. Members stay at $400 / $4,000. Recorded sales keep their prices.</p><p class="entry-hint" data-pricing-connection hidden>Refresh to connect pricing settings.</p><p class="form-feedback" data-form-feedback role="status" hidden></p><button class="button primary" type="submit">Save customer price</button></form></article>
       <article class="panel data-panel"><div><p class="eyebrow">SHARED SOURCE OF TRUTH</p><h2>Connected to the gang sheet.</h2><p>Every approved device reads and writes the same tracker tabs. Refresh to pull the newest entries or export a local audit copy.</p></div><div class="data-actions"><button class="button secondary" type="button" data-action="refresh">Refresh sheet</button><button class="button secondary" type="button" data-export="backup">Export JSON audit</button><a class="button secondary" data-sheet-link target="_blank" rel="noopener">Open Google Sheet</a><button class="button danger" type="button" data-action="sign-out">Lock tracker</button></div></article>
       <article class="panel data-panel archive-panel" data-archive-panel hidden><div><p class="eyebrow">LAST WIPE</p><h2>History stays in the archive.</h2><p>The previous roster, transactions, and balances are held separately. This wave starts with an empty ledger; weekly rollover only carries balances within this wave.</p></div><a class="button secondary" data-archive-link target="_blank" rel="noopener">Open last wipe archive</a></article>
     </section>
@@ -332,7 +357,8 @@
   </dialog>
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="config.js?v=20261121"></script>
-  <script src="rosin.js?v=20261208.7"></script>
-  <script src="app.js?v=20261208.7"></script>
+  <script src="orders.js?v=20261209.1"></script>
+  <script src="rosin.js?v=20261209.1"></script>
+  <script src="app.js?v=20261209.1"></script>
 </body>
 </html>

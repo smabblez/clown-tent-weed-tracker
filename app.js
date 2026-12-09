@@ -4,8 +4,9 @@
   const config = window.TRACKER_CONFIG || {};
   const TRIMMINGS_PER_BOX = 15;
   const OWN_BOX_PRICE = 2000;
-  const MEMBER_BOX_PRICE = 3000;
-  const CUSTOMER_BOX_PRICE = 5000;
+  const MEMBER_BOX_PRICE = 4000;
+  const CUSTOMER_BOX_PRICE = 6500;
+  const CUSTOMER_BOX_MIN_PRICE = 4000;
   const PAYOUT_RATES = Object.freeze({ grower: 0.70, gang: 0.15, seller: 0.15 });
   const MAX_MONEY_CENTS = Math.floor(Number.MAX_SAFE_INTEGER / 100);
   const state = { members: [], strains: [], grows: [], supplies: [], sales: [], corrections: [], weeks: [], activeWeek: null, accessCode: sessionStorage.getItem("ct_access") || "", adminCode: sessionStorage.getItem("ct_admin") || "", memberName: sessionStorage.getItem("ct_member") || "", pendingView: "", busy: false };
@@ -28,6 +29,7 @@
   const entryDefaults = { members: {}, growStrain: "", saleStrain: "", salePrices: new Map() };
   const SNAPSHOT_KEY = "ct_snapshot_v1";
   let rosinTracker;
+  let ordersTracker;
   let growMode = "harvest";
   const SNAPSHOT_MAX_AGE = 12 * 60 * 60 * 1000;
   let hasSnapshot = false;
@@ -108,6 +110,7 @@
     if (!state.busy && snapshotConfirmed) updatePayoutSelection();
     updateSaleProduct();
     rosinTracker?.render();
+    ordersTracker?.render();
     updateGrowMode();
     if (pendingCheckoutCorrection && checkoutCorrection && $("#correctionForm").recordType.value === "checkout") lockCheckoutFields(true);
   }
@@ -197,6 +200,8 @@
   function customerBoxPrice() {
     return boxSalesAvailable() ? num(state.capabilities.customerBoxPrice) : CUSTOMER_BOX_PRICE;
   }
+  function currentPricingAvailable() { return state.capabilities?.customerRosinMinPrice === 400 && state.capabilities?.customerBoxMinPrice === CUSTOMER_BOX_MIN_PRICE; }
+  function memberBoxPreviewPrice(value) { return [2000,3000,MEMBER_BOX_PRICE].includes(Number(value)); }
   function updateSaleProduct() {
     const rosinPending = !!rosinTracker?.pending();
     const product = pendingSale ? "boxes" : rosinPending ? "rosin" : saleProduct;
@@ -209,20 +214,22 @@
     });
     $("[data-sale-product-pending]").hidden = !pendingSale && !rosinPending;
     const note = $("[data-box-connection]");
-    note.hidden = boxSalesAvailable() || !!pendingSale;
-    note.textContent = "Refresh to connect box sales before saving. Your draft stays here.";
-    $("#saleForm button[type=submit]").disabled = state.busy || !snapshotConfirmed || rosinPending || product !== "boxes" || (!pendingSale && !boxSalesAvailable()) || pendingSale?.harvestStock === true && !harvestStockEnabled() || !pendingSale && harvestBoxEntry() && Boolean(harvestSaleShortage(saleLineValues()));
+    note.hidden = boxSalesAvailable() && currentPricingAvailable() || !!pendingSale;
+    note.textContent = "Refresh to load current sale prices before saving. Your draft stays here.";
+    $("#saleForm button[type=submit]").disabled = state.busy || !snapshotConfirmed || rosinPending || product !== "boxes" || (!pendingSale && (!boxSalesAvailable() || !currentPricingAvailable())) || pendingSale?.harvestStock === true && !harvestStockEnabled() || !pendingSale && harvestBoxEntry() && Boolean(harvestSaleShortage(saleLineValues()));
     const cap = state.capabilities || {};
-    const rosinPrice = num(cap.customerRosinPrice) || 500;
-    $("[data-retail-equivalence]").textContent = "1 box = 10 rosin. Either costs " + money.format(rosinPrice * 10) + " at the standard customer price or $3,000 for members.";
+    const rosinPrice = num(cap.customerRosinPrice) || 650;
+    $("[data-retail-equivalence]").textContent = "1 box = 10 rosin. Either costs " + money.format(rosinPrice * 10) + " at the standard customer price or $4,000 for members.";
     if (!pendingSale) $$(".sale-line", $("#saleLines")).forEach(function (line) {
       const price = $("[data-line-price]", line);
-      if (!price.readOnly && price.dataset.suggested === "true") price.value = customerBoxPrice();
+      if (!price.readOnly && price.dataset.suggested === "true" && !$("#saleForm").dataset.draftEdited && !$('[data-line-boxes]',line).value) price.value = customerBoxPrice();
       updateSaleLinePrice(line);
     });
   }
   function chooseSaleProduct(product) {
     if (!["rosin", "boxes"].includes(product) || state.busy || pendingSale || rosinTracker?.pending()) return false;
+    const order = ordersTracker?.selectedOrder();
+    if (order && product !== (order.product === "box" ? "boxes" : "rosin")) { toast("Clear the selected order before switching products."); return false; }
     if (product !== saleProduct) {
       const source = saleProduct === "boxes" ? $("#saleForm") : $("#rosinSaleForm");
       const mode = (source.elements.entryKind || source.elements.mode).value === "member" ? "member" : "customer";
@@ -318,7 +325,7 @@
     return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   }
   function splitSale(boxes, price, supplyBalance = supplySummary().outstanding, memberPurchase = false) {
-    if (memberPurchase && Number(price) !== MEMBER_BOX_PRICE) return null;
+    if (memberPurchase && !memberBoxPreviewPrice(price)) return null;
     const grossCents = previewTotalCents(boxes, price);
     if (grossCents === null) return null;
     const growerCents = Math.round(grossCents * 70 / 100);
@@ -398,6 +405,7 @@
     state.harvestStock = Array.isArray(data.harvestStock) ? data.harvestStock : [];
     state.harvestGrowerStock = Array.isArray(data.harvestGrowerStock) ? data.harvestGrowerStock : [];
     state.rosinPresses = data.rosinPresses || [];
+    state.orders = data.orders || [];
     pruneEntryDefaults();
   }
   function canUseCachedBootstrap(showNotice, forceFresh) {
@@ -504,6 +512,9 @@
     sessionStorage.removeItem("ct_access");
     state.accessCode = "";
     rosinTracker?.reset();
+    ordersTracker?.reset();
+    const pricingForm = $("#pricingForm");
+    if (pricingForm) { pricingForm.reset(); delete pricingForm.dataset.draftEdited; }
     growMode = "harvest";
     state.memberName = "";
     sessionStorage.removeItem("ct_member");
@@ -974,6 +985,9 @@
     ) : empty("No ledger records match that filter.");
   }
   function renderSettings() {
+    const pricing = $("#pricingForm");
+    if (pricing && !pricing.dataset.draftEdited) pricing.elements.customerRosinPrice.value = num(state.capabilities?.customerRosinPrice) || 650;
+    updatePricingPreview();
     $("#memberList").innerHTML = state.members.map(function (name) {
       return '<span class="chip">' + esc(name) + '<button type="button" aria-label="Remove ' + esc(name) + '" data-remove-member="' + esc(name) + '">x</button></span>';
     }).join("");
@@ -1067,14 +1081,14 @@
       if (!saved || saved.api !== config.API_URL || saved.wave !== (config.WAVE_LABEL || "") ||
           !payload || typeof payload.id !== "string" || typeof payload.expectedToken !== "string" || !payload.expectedToken ||
           typeof payload.reason !== "string" || !payload.reason.trim() || typeof payload.record?.memberPurchase !== "boolean" ||
-          typeof payload.record.seller !== "string" || !payload.record.seller || !Number.isFinite(payload.record.unitPrice) || payload.record.unitPrice <= 0 ||
+          typeof payload.record.seller !== "string" || !payload.record.seller || (payload.record.unitPrice === undefined ? !payload.record.memberPurchase : !Number.isFinite(payload.record.unitPrice) || payload.record.unitPrice <= 0) ||
           !saved.context || !Number.isSafeInteger(saved.context.allocationBags) || saved.context.allocationBags <= 0) return null;
       return saved;
     } catch (_) { return null; }
   }
   function storeCheckoutCorrection(payload, group) {
     const context = {};
-    ["product","quantity","boxes","allocationBags","strain","gross","seller","memberPurchase","timestamp"].forEach(key => { context[key] = group[key]; });
+    ["product","quantity","boxes","allocationBags","strain","gross","growerPayout","sellerPayout","supplyDeduction","gangPayout","unitPrice","seller","memberPurchase","timestamp"].forEach(key => { context[key] = group[key]; });
     context.allocationBags = checkoutCorrection.rows.reduce((sum,row) => sum + num(row.allocationBags),0);
     const saved = { api: config.API_URL, wave: config.WAVE_LABEL || "", payload: payload, context: context };
     const json = JSON.stringify(saved);
@@ -1125,7 +1139,7 @@
       form.checkoutKind.value = saved.payload.record.memberPurchase ? "member" : "customer";
       setRecordSelectValue(form.checkoutPerson,saved.payload.record.seller);
       form.checkoutPrice.dataset.previousKind = form.checkoutKind.value;
-      form.checkoutPrice.value = String(saved.payload.record.unitPrice);
+      form.checkoutPrice.value = saved.payload.record.unitPrice === undefined ? "" : String(saved.payload.record.unitPrice);
       form.reason.value = saved.payload.reason;
       updateCheckoutPreview(); lockCheckoutFields(true);
       correctionFeedback("This correction was already confirmed. Check its previous save using the same details.","pending");
@@ -1137,18 +1151,22 @@
     if (!checkoutCorrection) return;
     const form = $("#correctionForm"), group = checkoutCorrection.group, price = form.checkoutPrice;
     const member = form.checkoutKind.value === "member", rosin = group.product === "rosin";
+    const pendingRecord = pendingCheckoutCorrection?.payload.record;
+    const preserveMember = member && (pendingRecord ? pendingRecord.unitPrice === undefined : group.memberPurchase === true);
     if (member) {
       if (price.dataset.previousKind !== "member") price.dataset.customerPrice = price.value;
-      price.value = String(rosin ? 300 : MEMBER_BOX_PRICE);
+      const originalPrices = Array.from(new Set(checkoutCorrection.rows.map(row => num(row.unitPrice))));
+      price.value = pendingRecord ? pendingRecord.unitPrice === undefined ? "" : String(pendingRecord.unitPrice) : preserveMember ? originalPrices.length === 1 && originalPrices[0] > 0 ? String(originalPrices[0]) : "" : String(rosin ? 400 : MEMBER_BOX_PRICE);
     } else if (price.dataset.previousKind === "member") price.value = price.dataset.customerPrice || "";
     price.dataset.previousKind = form.checkoutKind.value; price.readOnly = member;
+    price.required = !preserveMember; price.placeholder = preserveMember ? "Recorded member rates" : "Actual price";
     $("[data-checkout-person-label]").textContent = member ? "Buyer" : "Seller";
     $("[data-checkout-price-label]").textContent = "Price per " + (rosin ? "rosin" : "box");
-    $("[data-checkout-price-help]").textContent = member ? "Member price is fixed. No seller commission." : "Enter the actual customer price. It applies to the whole checkout.";
+    $("[data-checkout-price-help]").textContent = preserveMember ? "Recorded member prices are preserved. No seller commission." : member ? "Current member price is fixed. No seller commission." : "Enter the actual customer price. It applies to the whole checkout.";
     const units = checkoutCorrection.rows.reduce((sum,row) => sum + num(row.allocationBags),0) / (rosin ? 6 : 60);
-    const cents = price.value.trim() ? previewTotalCents(units,price.value) : null;
+    const cents = preserveMember ? Math.round(num(group.gross) * 100) : price.value.trim() ? previewTotalCents(units,price.value) : null;
     const valid = cents !== null && cents > 0;
-    const grower = valid ? Math.round(cents * 70 / 100) : 0, seller = valid && !member ? Math.round(cents * 15 / 100) : 0;
+    const grower = valid ? preserveMember && group.growerPayout !== undefined ? Math.round(num(group.growerPayout)*100) : Math.round(cents * 70 / 100) : 0, seller = valid && !member ? Math.round(cents * 15 / 100) : 0;
     $("[data-checkout-total]").textContent = valid ? money.format(cents / 100) : "Enter a valid price";
     $("[data-checkout-growers]").textContent = valid ? money.format(grower / 100) : "—";
     $("[data-checkout-commission-label]").textContent = member ? "Seller commission · none" : "Seller · 15%";
@@ -1168,17 +1186,18 @@
     if (!seller || !state.members.includes(seller) && seller !== current.rows[0].seller) { correctionFeedback("Choose a current member."); return; }
     if (!reason) { correctionFeedback("Add a short correction reason."); return; }
     updateCheckoutPreview();
-    const unitPrice = Number(form.checkoutPrice.value), divisor = current.group.product === "rosin" ? 6 : 60;
+    const preserveMember = kind === "member" && current.group.memberPurchase === true;
+    const priceText = form.checkoutPrice.value, unitPrice = Number(priceText), divisor = current.group.product === "rosin" ? 6 : 60;
     const units = current.rows.reduce((sum,row) => sum + num(row.allocationBags),0) / divisor;
-    const cents = form.checkoutPrice.value.trim() ? previewTotalCents(units,unitPrice) : null;
+    const cents = preserveMember ? Math.round(num(current.group.gross) * 100) : priceText.trim() ? previewTotalCents(units,unitPrice) : null;
     if (cents === null || cents <= 0) { correctionFeedback("Enter a positive price with no more than two decimal places."); return; }
-    const payload = { id: current.id, record: { memberPurchase: kind === "member", seller: seller, unitPrice: unitPrice }, reason: reason };
+    const payload = { id: current.id, record: Object.assign({ memberPurchase: kind === "member", seller: seller },preserveMember ? {} : {unitPrice:unitPrice}), reason: reason };
     let preview, approved = false;
     beginBusy("save",form); correctionFeedback("Checking the saved sale and paid amounts...","pending");
     try {
       const result = await request("previewHarvestSaleCorrection",payload);
       if (generation !== sessionGeneration || checkoutCorrection !== current || !state.adminCode || !$("[data-correction-dialog]").open) return;
-      if (form.checkoutKind.value !== kind || form.checkoutPerson.value !== seller || form.reason.value.trim() !== reason || Number(form.checkoutPrice.value) !== unitPrice) throw new Error("The correction changed while it was being checked. Review it and save again.");
+      if (form.checkoutKind.value !== kind || form.checkoutPerson.value !== seller || form.reason.value.trim() !== reason || form.checkoutPrice.value !== priceText) throw new Error("The correction changed while it was being checked. Review it and save again.");
       preview = result.data;
       if (!preview?.expectedToken || !preview.before || !preview.after) throw new Error("The correction preview could not be confirmed. Refresh and try again.");
       const before = preview.before, after = preview.after;
@@ -1328,8 +1347,9 @@
   }
   function setLinePurchaseMode(line, memberPurchase) {
     $("[data-box-label]", line).textContent = memberPurchase ? "Boxes taken" : "Boxes sold";
-    $("[data-price-label]", line).textContent = memberPurchase ? "Member price per box" : "Sale price per box";
+    $("[data-price-label]", line).textContent = memberPurchase ? "Member price per box" : pendingSale ? "Recorded price per box" : "Sale price per box · minimum $4,000";
     const price = $("[data-line-price]", line);
+    price.min = pendingSale ? "0.01" : String(CUSTOMER_BOX_MIN_PRICE);
     $("[data-sale-price-details]", line).hidden = memberPurchase;
     const strain = $("[data-line-strain]", line).value;
     if (memberPurchase) {
@@ -1369,7 +1389,7 @@
       : harvestBoxEntry() ? "Each box uses 60 bags of the selected strain. Growers are credited for the bags used automatically."
       : "Each box uses 60 raw bags from one grower and strain. Oldest stock is used first.";
     $("[data-box-member-hint]").hidden = !active || own;
-    $("[data-box-member-hint]").textContent = harvestBoxEntry() ? "No seller commission. Grower payouts follow the bags used. Any share from your own harvest is paid back to you separately." : "No seller commission. For your own stock, choose your name below. Grower payouts follow the stock used. If the whole box is yours, you get $2,100 back; final cost is $900.";
+    $("[data-box-member-hint]").textContent = harvestBoxEntry() ? "No seller commission. Grower payouts follow the bags used. Any share from your own harvest is paid back to you separately." : "No seller commission. Grower payouts follow the stock used. Any grower share from a member's own stock is paid separately.";
     $("[data-sale-person-label]").textContent = own ? "Grower" : active ? "Buyer" : "Seller";
     form.dataset.previousKind = form.elements.entryKind.value;
     $("[data-add-sale-line]").hidden = own;
@@ -1789,7 +1809,7 @@
     let allocations;
     try { allocations = allocateSaleLines(lines, stock); } catch (_) { return null; }
     if ((pendingSale ? pendingSale.splitVersion : state.capabilities?.boxSplitVersion) === 2) {
-      if (memberPurchase && lines.some(line => Number(line.unitPrice) !== MEMBER_BOX_PRICE)) return null;
+      if (memberPurchase && lines.some(line => !memberBoxPreviewPrice(line.unitPrice))) return null;
       const shares = allocations.map(function (line) {
         const gross = previewTotalCents(line.boxes, line.unitPrice);
         totals.gross += gross;
@@ -1845,7 +1865,7 @@
     let gross = 0;
     for (const line of lines) {
       const cents = previewTotalCents(line.boxes, line.unitPrice);
-      if (cents === null || memberPurchase && Number(line.unitPrice) !== MEMBER_BOX_PRICE) return null;
+      if (cents === null || memberPurchase && !memberBoxPreviewPrice(line.unitPrice)) return null;
       gross += cents;
     }
     if (!Number.isSafeInteger(gross) || gross > MAX_MONEY_CENTS) return null;
@@ -1853,6 +1873,41 @@
     const gangShare = gross - grower - seller;
     const recovery = Math.min(gangShare, Math.max(0, Math.round(supplyBalance * 100)));
     return { totals: { gross: gross, grower: grower, seller: seller, supplyDeduction: recovery, gang: gangShare - recovery }, growers: new Map() };
+  }
+  function selectedSaleOrder() { return ordersTracker?.selectedOrder() || null; }
+  function validateSaleOrder(order,product,memberPurchase,seller,units) {
+    if (!order) return "";
+    if (order.status !== "open" || !Number.isSafeInteger(Number(order.remainingQuantity)) || Number(order.remainingQuantity) < 1) return "This order is no longer open. Refresh or clear it before saving.";
+    if (order.product !== product || order.memberPurchase !== memberPurchase) return "The sale product or type does not match the selected order. Switch back or clear the order.";
+    if (memberPurchase && seller !== order.customer) return "Choose " + order.customer + " as the buyer for this order, or clear the order.";
+    if (units > Number(order.remainingQuantity)) return "Only " + order.remainingQuantity + " remain on this order. Refresh and review the quantity.";
+    return "";
+  }
+  function startOrderSale(order) {
+    if (state.busy || !snapshotConfirmed || pendingSale || rosinTracker?.pending() || !order || order.status !== "open" || !["rosin","box"].includes(order.product) || !Number.isSafeInteger(Number(order.remainingQuantity)) || Number(order.remainingQuantity) < 1) { toast("Finish the current save and refresh before filling this order."); return false; }
+    if (order.memberPurchase && !state.members.includes(order.customer)) { toast("Choose a current member on this order before filling it."); return false; }
+    if (order.product === "rosin") {
+      if (!rosinTracker?.startOrderSale?.(order)) return false;
+      if (!chooseSaleProduct("rosin")) return false;
+    } else {
+      const form = $("#saleForm"), edited = form.dataset.draftEdited || form.reference.value || saleLineValues().some(line => line.boxes);
+      if (edited && !confirm("Replace the box draft with " + order.remainingQuantity + " boxes for " + order.customer + "?")) return false;
+      if (!chooseSaleProduct("boxes")) return false;
+      resetEntryForm(form);
+      form.elements.entryKind.value = order.memberPurchase ? "member" : "customer";
+      if (order.memberPurchase) form.seller.value = order.customer;
+      form.reference.value = ("Order: " + order.customer).slice(0,120);
+      $("#saleLines").replaceChildren(); addSaleLine({boxes:Number(order.remainingQuantity),unitPrice:order.memberPurchase ? MEMBER_BOX_PRICE : customerBoxPrice(),suggested:true});
+      form.dataset.draftEdited = "true"; form.dataset.memberChosen = "true";
+      updateSalePurchaseMode(); updateSalePreview(); setFormFeedback(form,"");
+    }
+    showView("sales"); return true;
+  }
+  function updatePricingPreview() {
+    const form = $("#pricingForm"); if (!form) return;
+    const cents = previewTotalCents(10,form.elements.customerRosinPrice.value);
+    $("[data-pricing-box-price]").textContent = cents === null ? "Enter a valid price." : money.format(cents / 100) + " per box / 10 rosin";
+    $("[data-pricing-connection]").hidden = state.capabilities?.pricingSettings === true;
   }
   function updateSalePreview() {
     $$(".sale-line", $("#saleLines")).forEach(updateSaleLinePrice);
@@ -2049,6 +2104,7 @@
     if (pendingSale?.harvestStock === true && !harvestStockEnabled()) { setFormFeedback(form, "Refresh to reconnect this saved sale before retrying. Its details are unchanged.", "error"); return; }
     if (rosinTracker?.pending()) { setFormFeedback(form, "Check the unfinished rosin entry before recording boxes.", "error"); return; }
     if (!pendingSale && (saleProduct !== "boxes" || !boxSalesAvailable())) { setFormFeedback(form, "Choose Boxes and refresh to connect box sales before saving.", "error"); return; }
+    if (!pendingSale && !currentPricingAvailable()) { setFormFeedback(form,"Refresh to load current sale prices before saving.","error"); return; }
     if (!state.capabilities.saleBatch) { setFormFeedback(form, "The sale update is not connected yet. Refresh the tracker and try again.", "error"); return; }
     if (memberPurchaseActive() && !pendingSale && (state.capabilities.memberBoxPrice !== MEMBER_BOX_PRICE || state.capabilities.memberOwnBox !== true)) { setFormFeedback(form, "Member purchases are not connected yet. Refresh before saving.", "error"); return; }
     if (!pendingSale) {
@@ -2070,6 +2126,7 @@
         if ((memberPurchase || ownGrowActive()) && Number(line.unitPrice) !== (memberPurchase ? MEMBER_BOX_PRICE : OWN_BOX_PRICE)) {
           setFormFeedback(form, "The box price changed. Refresh before saving.", "error"); return;
         }
+        if (!memberPurchase && !ownGrowActive() && Number(line.unitPrice) < CUSTOMER_BOX_MIN_PRICE) { setFormFeedback(form,"Customer boxes must be at least " + money.format(CUSTOMER_BOX_MIN_PRICE) + " each.","error"); return; }
         if (!line.strain || !Number.isSafeInteger(Number(line.boxes)) || Number(line.boxes) < 1 || line.unitPrice === "" || cents === null) { setFormFeedback(form, "Complete every strain row with whole boxes and a valid sale price.", "error"); return; }
         totalCents += cents;
         if (totalCents > MAX_MONEY_CENTS) { setFormFeedback(form, "This sale total is too large.", "error"); return; }
@@ -2080,7 +2137,10 @@
       }
       catch (error) { setFormFeedback(form, error.message, "error"); return; }
       if (!lines.length || lines.length > 100) { setFormFeedback(form, "Add between 1 and 100 strain rows.", "error"); return; }
+      const order = selectedSaleOrder(), orderError = validateSaleOrder(order,"box",memberPurchase,form.seller.value,lines.reduce((sum,line) => sum + Number(line.boxes),0));
+      if (orderError) { setFormFeedback(form,orderError,"error"); return; }
       pendingSale = { timestamp: entryTimestamp(form), seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
+      if (order) pendingSale.orderId = order.id;
       if (state.capabilities.boxSplitVersion === 2) pendingSale.splitVersion = 2;
       if (harvestStockEnabled()) pendingSale.harvestStock = true;
       if (memberPurchase) { pendingSale.memberPurchase = true; pendingSale.memberOwnStock = true; }
@@ -2118,6 +2178,7 @@
       catch (error) { if (!legacyOwn && !error.unconfirmedSave && !/access code denied/i.test(error.message) && generation === sessionGeneration) clearPendingSale(); throw error; }
     }, (record.ownGrow ? "Saved kept boxes: " : record.memberPurchase === true ? "Saved member purchase: " : "Saved one sale: ") + quantity(boxes, "box", "boxes") + ". Stock and payouts are updated.", form);
     if (ok && clearPendingSale()) {
+      if (record.orderId) ordersTracker?.clearSelection();
       resetEntryForm(form, record);
       showSaleReceipt(record, saved.data);
     } else if (generation === sessionGeneration) lockSaleDraft(!!pendingSale);
@@ -2156,6 +2217,15 @@
     if (!confirm("Save this correction? Affected payouts will reopen for manager confirmation.")) return;
     const ok = await mutate("updateSale", { id: data.recordId, reason: data.reason, record: { timestamp: data.saleDate, seller: data.saleSeller, grower: data.saleGrower, strain: data.saleStrain, boxes: boxes, unitPrice: num(data.salePrice), reference: data.saleReference, memberPurchase: memberPurchase } }, "Sale correction saved. Any affected payouts were reopened.");
     if (ok) closeCorrection();
+  });
+  $("#pricingForm").addEventListener("submit", async function (event) {
+    event.preventDefault(); const form = event.currentTarget;
+    if (!state.adminCode) { openAdmin(); return; }
+    if (!state.capabilities?.pricingSettings) { setFormFeedback(form,"Refresh to connect pricing settings.","error"); return; }
+    const value = Number(form.elements.customerRosinPrice.value), cents = previewTotalCents(10,value);
+    if (cents === null || value < 400) { setFormFeedback(form,"Customer price must be at least $400 per rosin, with no more than two decimal places.","error"); return; }
+    const ok = await mutate("updatePricing",{customerRosinPrice:value},"Customer price updated for new sales. Recorded sales keep their prices.",form);
+    if (ok) { delete form.dataset.draftEdited; renderSettings(); }
   });
   $("#memberForm").addEventListener("submit", async function (event) {
     event.preventDefault();
@@ -2404,6 +2474,7 @@
   });
   $("#ledgerSearch").addEventListener("input", renderLedger);
   $("#managerSaleSearch").addEventListener("input", renderManagerSales);
+  $("#pricingForm").addEventListener("input",function () { this.dataset.draftEdited = "true"; updatePricingPreview(); });
   $("#ledgerType").addEventListener("change", renderLedger);
   $("#ledgerWeek").addEventListener("change", renderLedger);
   $("[data-access-dialog]").addEventListener("cancel", function (event) { event.preventDefault(); });
@@ -2414,8 +2485,10 @@
   rosinTracker = window.createRosinTracker({
     request, mutateWith, getState: () => state, esc, money, quantity, nowInput, toast, paymentReminder,
     onPendingChange: updateSaveAvailability,
+    getSelectedOrder: selectedSaleOrder, validateOrder: validateSaleOrder, onSaleSaved: record => { if (record.orderId) ordersTracker?.clearSelection(); },
     canWrite: () => Boolean(state.accessCode && !state.busy && snapshotConfirmed && state.capabilities?.rosin && !pendingSale)
   });
+  if (window.createOrdersTracker) ordersTracker = window.createOrdersTracker({getState:()=>state,canWrite:()=>Boolean(state.accessCode && !state.busy && snapshotConfirmed),request,mutateWith,startSale:startOrderSale,esc,toast});
   addSaleLine();
   renderWaveDetails();
   $("#growForm").date.value = nowInput();

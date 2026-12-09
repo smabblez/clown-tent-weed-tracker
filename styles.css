@@ -207,5 +207,22 @@ table{font-size:.9375rem}th{font-size:.8125rem;letter-spacing:.04em}td small{fon
 .member-statement .statement-entry-total>.due{color:var(--orange)}.member-statement .statement-entry-total>.paid{color:var(--green)}
 .statement-link{display:block;width:fit-content;min-height:44px;margin:.35rem 0 0;padding:.6rem 0;line-height:1.4;text-decoration:underline;text-underline-offset:3px}
 .statement-link:focus-visible{outline:3px solid var(--gold);outline-offset:2px;border-radius:4px}
+.orders-panel { max-width:720px; margin:0 auto 1rem; }
+#rosinSaleForm,#saleForm { scroll-margin-top:5rem; }
+.orders-panel [hidden] { display:none !important; }
+.orders-heading { margin-bottom:0; align-items:center; gap:.8rem; }
+.orders-heading h2,.orders-heading p { margin:0; }
+.orders-heading p { margin-top:.25rem; }
+.orders-heading button,.order-actions button { flex-shrink:0; }
+.order-entry { padding:1rem 0; border-top:1px solid var(--line); margin-top:1rem; }
+.order-item,.order-history,.order-selected { border-top:1px solid var(--line); margin-top:.8rem; padding-top:.8rem; }
+.order-item-head,.order-selected,.order-actions { display:flex; align-items:center; justify-content:space-between; gap:.65rem; flex-wrap:wrap; }
+.order-item-head h3 { font-size:1.02rem; margin:0; overflow-wrap:anywhere; }
+.order-item-head strong { color:var(--green); white-space:nowrap; }
+.order-meta,.order-note,.order-history p { color:var(--muted); font-size:.86rem; margin:.35rem 0; overflow-wrap:anywhere; }
+.order-actions { justify-content:flex-start; }
+.order-history summary { cursor:pointer; font-weight:700; }
+.order-history p { line-height:1.5; }
+.order-selected { color:var(--green); overflow-wrap:anywhere; }
 @media(max-width:900px){.member-statements{grid-template-columns:1fr}}
 @media(max-width:420px){.member-statement>summary{padding:.9rem;gap:.6rem}.member-statement-body{padding:0 .75rem .75rem}.statement-entry{padding:.75rem}.statement-balance>strong{font-size:1.3rem}.statement-entry-total{align-items:flex-start;flex-direction:column;gap:.1rem}}
