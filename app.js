@@ -145,7 +145,7 @@
     const growers = new Map();
     (state.harvestGrowerStock || []).forEach(row => { if (row.bags > 0) growers.set(row.grower, (growers.get(row.grower) || 0) + num(row.bags)); });
     (selected || []).forEach(name => { if (!growers.has(name)) growers.set(name, 0); });
-    list.innerHTML = Array.from(growers).sort((a,b) => a[0].localeCompare(b[0])).map(([name,bags]) => '<label><input type="checkbox" data-box-member-preferred value="' + esc(name) + '"' + ((selected || []).includes(name) ? ' checked' : '') + (pendingSale || state.busy ? ' disabled' : '') + '><span>' + esc(name) + '<small>' + quantity(bags,"bag","bags") + '</small></span></label>').join("") || '<p>No harvested stock available.</p>';
+    list.innerHTML = Array.from(growers).sort((a,b) => a[0].localeCompare(b[0])).map(([name,bags]) => '<label><input type="checkbox" data-box-member-preferred value="' + esc(name) + '"' + ((selected || []).includes(name) ? ' checked' : '') + (pendingSale || state.busy ? ' disabled' : '') + '><span>' + esc(name) + '<small>' + quantity(bags,"bag","bags") + ' in the ledger</small></span></label>').join("") || '<p>No unsold harvest recorded.</p>';
   }
   function chooseBoxStockMode(mode) {
     if (!["auto", "my", "choose"].includes(mode) || state.busy || pendingSale || !harvestBoxEntry() || !memberPurchaseActive()) return false;
@@ -714,13 +714,13 @@
     const gross = currentSales.reduce(function (sum, sale) { return sum + num(sale.gross); }, 0);
     const owed = payouts.people.reduce(function (sum, person) { return sum + person.total; }, 0);
     $("#dashboardMetrics").innerHTML = [
-      simple ? metric("Bags available", number.format(bags), "Up to " + quantity(ready, "rosin", "rosin") + " or " + quantity(boxes, "box", "boxes")) : metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand"),
+      simple ? metric("Unsold harvest", quantity(bags, "bag", "bags"), "Could make up to " + quantity(ready, "rosin", "rosin") + " or " + quantity(boxes, "box", "boxes")) : metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand"),
       metric("Supply balance", money.format(supplies.outstanding), currentSupplies.length + " purchases this week"),
       metric("Sales this week", money.format(gross), quantity(groupedSales(currentSales).length, "recorded sale", "recorded sales")),
       metric("Member payouts due", money.format(owed), payouts.people.length + " members owed"),
     ].join("");
     $("#inventoryTable").innerHTML = inventory.length ? table(
-      simple ? ["Strain", "Bags available"] : ["Grower", "Strain", "Raw bags", "Ready rosin"],
+      simple ? ["Strain", "Bags in the ledger"] : ["Grower", "Strain", "Raw bags", "Ready rosin"],
       inventory.map(function (row) {
         return simple ? [esc(row.strain), { value: number.format(row.bags), num: true }] : [esc(row.grower), esc(row.strain), { value: number.format(row.bags), num: true }, { value: number.format(row.ready), num: true }];
       })
@@ -1483,7 +1483,7 @@
     $$(".sale-line", $("#saleLines")).forEach(function (line) { refreshSaleLine(line); });
     $("[data-no-sale-stock]").hidden = !!pendingSale || stockForEntry().some(function (row) { return row.boxes > 0; });
     const emptyStock = $("[data-box-stock-empty]");
-    if (emptyStock) emptyStock.textContent = harvestBoxEntry() ? "No full boxes available. A box needs 60 bags of one strain. Log missing harvests in Grow." : "No complete boxes are available. One box needs 60 raw bags from the same grower and strain. Pressed rosin stays separate.";
+    if (emptyStock) emptyStock.textContent = harvestBoxEntry() ? "The ledger has too little harvest for a full box. A box needs 60 bags of one strain. Log missing harvests in Grow." : "No complete boxes are available. One box needs 60 raw bags from the same grower and strain. Pressed rosin stays separate.";
     if (pendingSale && !restoredPendingSale) {
       $("#saleLines").replaceChildren();
       const form = $("#saleForm");

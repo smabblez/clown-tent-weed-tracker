@@ -83,7 +83,7 @@
       const growers = new Map();
       (getState().harvestGrowerStock || []).forEach(row => { if (row.bags > 0 && (!saleForm.elements.strain.value || row.strain === saleForm.elements.strain.value)) growers.set(row.grower, (growers.get(row.grower) || 0) + Number(row.bags)); });
       (selected || []).forEach(name => { if (!growers.has(name)) growers.set(name, 0); });
-      list.innerHTML = Array.from(growers).sort((a,b) => a[0].localeCompare(b[0])).map(([name,bags]) => '<label><input type="checkbox" data-rosin-member-preferred value="' + esc(name) + '"' + ((selected || []).includes(name) ? ' checked' : '') + (savedPending || saving ? ' disabled' : '') + '><span>' + esc(name) + '<small>' + bags + ' bags</small></span></label>').join("") || '<p>No harvested stock available.</p>';
+      list.innerHTML = Array.from(growers).sort((a,b) => a[0].localeCompare(b[0])).map(([name,bags]) => '<label><input type="checkbox" data-rosin-member-preferred value="' + esc(name) + '"' + ((selected || []).includes(name) ? ' checked' : '') + (savedPending || saving ? ' disabled' : '') + '><span>' + esc(name) + '<small>' + bags.toLocaleString("en-US") + ' bags in the ledger</small></span></label>').join("") || '<p>No unsold harvest recorded.</p>';
     }
     function availableBags(strain) { return harvestRows(strain).reduce((sum, row) => sum + Math.max(0, Number(row.bags) || 0), 0); }
     function stock(strain) { return (getState().rosinStock || []).filter(row => row.strain === strain); }
@@ -92,7 +92,7 @@
     function readyCount(strain) { return harvestSale() ? harvestRows(strain).reduce((sum, row) => sum + Math.floor(Math.max(0, Number(row.bags) || 0) / 6), 0) : saleStock(strain).reduce((sum, row) => sum + Math.max(0, Number(row.ready) || 0), 0); }
     function shortageMessage(strain, count) {
       if (!Number.isSafeInteger(count * 6)) return "Quantity is too large. Enter fewer rosin.";
-      if (!strain) return "Only " + readyCount("") + " rosin available. Each needs 6 bags of one strain. Log missing harvests in Grow.";
+      if (!strain) return "Ledger harvest could make up to " + readyCount("").toLocaleString("en-US") + " rosin. Each needs 6 bags of one strain. Log missing harvests in Grow.";
       const missing = count * 6 - availableBags(strain);
       const trimmings = Math.ceil(missing / 4);
       return missing > 0 ? trimmings + " more " + (trimmings === 1 ? "trimming" : "trimmings") + (strain ? " of " + strain : "") + " needed (" + missing + " bags short)." : "";
@@ -157,7 +157,7 @@
       if (stockHelp) stockHelp.textContent = harvestSale() ? "Each rosin uses 6 bags of one strain. Growers are paid for the bags used." : member ? "Oldest finished stock is used first. Choose growers below to use their stock first." : "Oldest finished stock is used first.";
       $("[data-rosin-seller-label]").textContent = member ? "Seller commission · none" : "Seller · 15%";
       $("[data-rosin-gang-label]").textContent = member ? "Gang share · 30%" : "Gang share · 15%";
-      $("[data-rosin-sale-stock]").textContent = harvestSale() ? count > ready ? shortageMessage(sale.strain.value, count) : availableBags(sale.strain.value) + " bags · " + ready + " rosin available" + (!ready ? ". Log missing harvests in Grow." : count ? ". Uses " + count * 6 + " bags." : "") : ready + " ready" + (sale.strain.value ? " · " + sale.strain.value : "") + (!ready ? ". Press raw bags before selling." : count > ready ? ". Enter a smaller quantity or press more stock." : "");
+      $("[data-rosin-sale-stock]").textContent = harvestSale() ? count > ready ? shortageMessage(sale.strain.value, count) : availableBags(sale.strain.value).toLocaleString("en-US") + " bags in the ledger · enough for up to " + ready.toLocaleString("en-US") + " rosin" + (!ready ? ". Log missing harvests in Grow." : count ? ". Uses " + (count * 6).toLocaleString("en-US") + " bags." : "") : ready + " ready" + (sale.strain.value ? " · " + sale.strain.value : "") + (!ready ? ". Press raw bags before selling." : count > ready ? ". Enter a smaller quantity or press more stock." : "");
       $("[data-rosin-sale-stock]").classList.toggle("stock-shortage", harvestSale() && count > ready);
       if (selectionMessage()) $("[data-rosin-sale-stock]").textContent = selectionMessage();
       const gross = count && cents !== null ? count*cents : 0, grower = Math.round(gross*70/100), seller = member ? 0 : Math.round(gross*15/100);
