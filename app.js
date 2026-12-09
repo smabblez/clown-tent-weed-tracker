@@ -40,6 +40,8 @@
   const MAX_PAYOUT_ITEMS = 500;
   let displayedPayoutItems = [];
   let displayedPayoutGroups = new Map();
+  let checkoutCorrection = null;
+  let pendingCheckoutCorrection = readPendingCheckoutCorrection();
 
   function clearSnapshot() {
     try { sessionStorage.removeItem(SNAPSHOT_KEY); } catch (_) {}
@@ -105,6 +107,7 @@
     updateSaleProduct();
     rosinTracker?.render();
     updateGrowMode();
+    if (pendingCheckoutCorrection && checkoutCorrection && $("#correctionForm").recordType.value === "checkout") lockCheckoutFields(true);
   }
   function growPressPending() {
     const pending = rosinTracker?.pendingState?.();
@@ -368,7 +371,7 @@
       if (!response.ok) throw new Error("The sheet service could not be reached.");
       result = await response.json();
     } catch (error) {
-      if (action === "bootstrap" || action === "verifyAdmin") throw new Error("The sheet service could not be reached. Please try again.");
+      if (action === "bootstrap" || action === "verifyAdmin" || action === "previewHarvestSaleCorrection") throw new Error("The sheet service could not be reached. Please try again.");
       throw unconfirmedSaveError(action);
     } finally {
       clearTimeout(timeout);
@@ -918,6 +921,34 @@
     const action = row.paidAt ? '<button class="mini-button" type="button" data-reopen-payout="' + esc(row.id) + '" data-role="supply">Undo reimbursement paid</button>' : '<span class="due">Owed</span>';
     return '<div class="correction-row"><div><strong>' + esc(row.item) + "</strong><small>" + esc(row.buyer) + " - " + money.format(amount) + " - " + formatDate(row.timestamp) + '</small></div><div class="correction-actions"><button class="mini-button" type="button" data-edit-supply="' + esc(row.id) + '">Edit</button>' + action + '<button class="mini-button danger-mini" type="button" data-delete-supply="' + esc(row.id) + '">Delete supply + reimbursement</button></div></div>';
   }
+  function harvestCheckoutRows(id) {
+    const first = state.sales.find(row => String(row.id) === String(id) && row.harvestStock === true && !row.deletedAt);
+    if (!first) return [];
+    return state.sales.filter(row => row.harvestStock === true && !row.deletedAt && (row.saleGroupId || row.id) === (first.saleGroupId || first.id) && (row.weekId || "") === (first.weekId || ""));
+  }
+  function managerSaleRecords(query) {
+    const search = String(query || "").trim().toLowerCase();
+    const active = state.sales.filter(row => !row.deletedAt);
+    return groupedSales(active.filter(row => row.harvestStock === true)).concat(active.filter(row => row.harvestStock !== true)).filter(function (row) {
+      return !search || [row.seller, row.grower, row.strain, row.reference, row.id, row.saleGroupId, saleKind(row), saleQuantity(row)].join(" ").toLowerCase().includes(search);
+    }).sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp));
+  }
+  function checkoutCorrectionRow(row) {
+    const allocations = (row.saleLines || [row]).map(function (line) {
+      const paid = (line.growerPaidAt ? '<button class="mini-button" type="button" data-reopen-payout="' + esc(line.id) + '" data-role="grower">Undo grower paid</button>' : "") +
+        (num(line.sellerPayout) > 0 && line.sellerPaidAt ? '<button class="mini-button" type="button" data-reopen-payout="' + esc(line.id) + '" data-role="seller">Undo seller paid</button>' : "");
+      return '<div class="correction-row"><div><strong>' + esc(line.grower) + ' · ' + esc(line.strain) + '</strong><small>' + quantity(line.allocationBags,"bag","bags") + ' · grower ' + money.format(line.growerPayout) + (line.growerPaidAt ? ' paid' : ' owed') + '</small></div><div class="correction-actions">' + paid + '</div></div>';
+    }).join("");
+    return '<article><div class="correction-row"><div><strong>' + esc(row.seller) + (row.memberPurchase ? ' bought ' : ' sold ') + saleQuantity(row) + '</strong><small>' + esc(row.strain) + ' · ' + money.format(row.gross) + ' · ' + esc(formatDate(row.timestamp)) + '</small></div><div class="correction-actions"><button class="mini-button" type="button" data-edit-sale-group="' + esc(row.id) + '" aria-label="Edit ' + esc(row.seller) + ' sale of ' + esc(saleQuantity(row)) + '">Edit sale</button><button class="mini-button danger-mini" type="button" data-delete-sale="' + esc(row.id) + '">Void whole sale</button></div></div><details class="form-details"><summary>Grower allocations and paid status</summary><div class="correction-list">' + allocations + '</div></details></article>';
+  }
+  function renderManagerSales() {
+    if (!state.adminCode) { $("#managerSaleRecords").replaceChildren(); $("[data-manager-sale-count]").textContent = ""; return; }
+    if ($('[data-view-panel="manager"]').hidden) return;
+    const rows = managerSaleRecords($("#managerSaleSearch").value);
+    $("[data-manager-sale-count]").textContent = quantity(rows.length,"sale","sales") + " found across this wave.";
+    const pending = pendingCheckoutCorrection ? '<p class="correction-warning">A previous correction needs confirmation. <button type="button" class="mini-button" data-check-sale-correction>Check previous correction</button></p>' : "";
+    $("#managerSaleRecords").innerHTML = pending + (rows.length ? '<div class="correction-list">' + rows.map(row => row.harvestStock ? checkoutCorrectionRow(row) : correctionRow("sale",row)).join("") + '</div>' : empty("No sales match that search."));
+  }
   function renderCorrections() {
     const presses = (state.rosinPresses || []).slice().reverse();
     const pressList = $("#managerRosinPressRecords");
@@ -925,10 +956,9 @@
       '<div class="correction-row"><div><strong>' + esc(row.grower) + ' · ' + esc(row.strain) + '</strong><small>' + quantity(row.quantity, "rosin", "rosin") + ' · ' + esc(formatDate(row.timestamp)) + '</small></div>' + (harvestStockEnabled() ? '' : '<button type="button" class="mini-button" data-void-press="' + esc(row.id) + '">Undo press</button>') + '</div>'
     ).join("") : empty("No rosin pressed yet.");
     const grows = state.grows.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 8);
-    const sales = state.sales.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 8);
     const supplies = state.supplies.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 8);
     $("#managerGrowRecords").innerHTML = grows.length ? '<div class="correction-list">' + grows.map(function (row) { return correctionRow("grow", row); }).join("") + "</div>" : empty("No grows to correct.");
-    $("#managerSaleRecords").innerHTML = sales.length ? '<div class="correction-list">' + sales.map(function (row) { return correctionRow("sale", row); }).join("") + "</div>" : empty("No sales to correct.");
+    renderManagerSales();
     $("#managerSupplyRecords").innerHTML = supplies.length ? '<div class="correction-list">' + supplies.map(supplyCorrectionRow).join("") + "</div>" : empty("No supply reimbursements yet.");
     const history = state.corrections.slice().sort(function (a, b) { return new Date(b.timestamp) - new Date(a.timestamp); }).slice(0, 10);
     $("#managerCorrectionHistory").innerHTML = history.length ? '<div class="history-list">' + history.map(function (row) {
@@ -946,23 +976,188 @@
     if (!exists && value) select.add(new Option(String(value) + " - archived", String(value)));
     select.value = value;
   }
+  function correctionFeedback(message, kind) {
+    const notice = $("[data-correction-feedback]");
+    notice.textContent = message || ""; notice.hidden = !message; notice.dataset.kind = kind || "error";
+  }
+  function readPendingCheckoutCorrection() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem("ct_pending_checkout_correction") || "null");
+      const payload = saved?.payload;
+      if (!saved || saved.api !== config.API_URL || saved.wave !== (config.WAVE_LABEL || "") ||
+          !payload || typeof payload.id !== "string" || typeof payload.expectedToken !== "string" || !payload.expectedToken ||
+          typeof payload.reason !== "string" || !payload.reason.trim() || typeof payload.record?.memberPurchase !== "boolean" ||
+          typeof payload.record.seller !== "string" || !payload.record.seller || !Number.isFinite(payload.record.unitPrice) || payload.record.unitPrice <= 0 ||
+          !saved.context || !Number.isSafeInteger(saved.context.allocationBags) || saved.context.allocationBags <= 0) return null;
+      return saved;
+    } catch (_) { return null; }
+  }
+  function storeCheckoutCorrection(payload, group) {
+    const context = {};
+    ["product","quantity","boxes","allocationBags","strain","gross","seller","memberPurchase","timestamp"].forEach(key => { context[key] = group[key]; });
+    context.allocationBags = checkoutCorrection.rows.reduce((sum,row) => sum + num(row.allocationBags),0);
+    const saved = { api: config.API_URL, wave: config.WAVE_LABEL || "", payload: payload, context: context };
+    const json = JSON.stringify(saved);
+    sessionStorage.setItem("ct_pending_checkout_correction",json);
+    if (sessionStorage.getItem("ct_pending_checkout_correction") !== json) throw new Error("This tab cannot keep a safe correction retry. Enable browser storage before saving.");
+    pendingCheckoutCorrection = saved; return saved;
+  }
+  function clearCheckoutCorrection(saved) {
+    if (pendingCheckoutCorrection !== saved) return true;
+    try { sessionStorage.removeItem("ct_pending_checkout_correction"); }
+    catch (_) { return false; }
+    pendingCheckoutCorrection = null; return true;
+  }
+  function lockCheckoutFields(locked) {
+    const form = $("#correctionForm");
+    [form.checkoutKind,form.checkoutPerson,form.checkoutPrice,form.reason].forEach(field => { field.disabled = locked; });
+    const button = $('button[type="submit"]',form);
+    if (button) {
+      button.textContent = locked ? "Check previous correction" : "Save correction";
+      button.disabled = state.busy || (locked ? !state.accessCode || !state.adminCode : !snapshotConfirmed);
+    }
+  }
+  function openCheckoutCorrection(id) {
+    if (state.busy) return false;
+    if (!state.adminCode) { state.pendingView = "manager"; openAdmin(); return false; }
+    if (!pendingCheckoutCorrection && !state.capabilities?.harvestSaleCorrection) { toast("Refresh the tracker to enable whole-sale editing."); return false; }
+    if (pendingCheckoutCorrection && String(id) !== pendingCheckoutCorrection.payload.id) { toast("Check the previous correction before editing another sale."); return false; }
+    const saved = pendingCheckoutCorrection;
+    const rows = saved ? [Object.assign({},saved.context,{id:saved.payload.id,harvestStock:true})] : harvestCheckoutRows(id);
+    if (!rows.length) { toast("That sale could not be found. Refresh the tracker."); return false; }
+    const group = groupedSales(rows)[0], form = $("#correctionForm");
+    checkoutCorrection = { id: rows[0].id, group: group, rows: rows.map(row => Object.assign({}, row)) };
+    form.reset(); correctionFeedback("");
+    lockCheckoutFields(false);
+    form.recordType.value = "checkout"; form.recordId.value = rows[0].id;
+    ["grow","sale","supply"].forEach(name => setCorrectionGroup($("[data-correction-" + name + "]"), false));
+    setCorrectionGroup($("[data-correction-checkout]"), true);
+    $("[data-correction-title]").textContent = "Edit whole sale";
+    form.checkoutKind.value = group.memberPurchase ? "member" : "customer";
+    setRecordSelectValue(form.checkoutPerson, rows[0].seller);
+    const prices = Array.from(new Set(rows.map(row => Number(row.unitPrice))));
+    form.checkoutPrice.value = prices.length === 1 ? String(prices[0]) : "";
+    form.checkoutPrice.dataset.customerPrice = group.memberPurchase ? "" : form.checkoutPrice.value;
+    form.checkoutPrice.dataset.previousKind = form.checkoutKind.value;
+    $("[data-checkout-summary]").textContent = saleQuantity(group) + " · " + group.strain + " · " + formatDate(group.timestamp) + ". Recorded total " + money.format(group.gross) + ".";
+    updateCheckoutPreview();
+    if (saved) {
+      form.checkoutKind.value = saved.payload.record.memberPurchase ? "member" : "customer";
+      setRecordSelectValue(form.checkoutPerson,saved.payload.record.seller);
+      form.checkoutPrice.dataset.previousKind = form.checkoutKind.value;
+      form.checkoutPrice.value = String(saved.payload.record.unitPrice);
+      form.reason.value = saved.payload.reason;
+      updateCheckoutPreview(); lockCheckoutFields(true);
+      correctionFeedback("This correction was already confirmed. Check its previous save using the same details.","pending");
+    }
+    const dialog = $("[data-correction-dialog]"); if (!dialog.open) dialog.showModal();
+    form.checkoutKind.focus(); return true;
+  }
+  function updateCheckoutPreview() {
+    if (!checkoutCorrection) return;
+    const form = $("#correctionForm"), group = checkoutCorrection.group, price = form.checkoutPrice;
+    const member = form.checkoutKind.value === "member", rosin = group.product === "rosin";
+    if (member) {
+      if (price.dataset.previousKind !== "member") price.dataset.customerPrice = price.value;
+      price.value = String(rosin ? 300 : MEMBER_BOX_PRICE);
+    } else if (price.dataset.previousKind === "member") price.value = price.dataset.customerPrice || "";
+    price.dataset.previousKind = form.checkoutKind.value; price.readOnly = member;
+    $("[data-checkout-person-label]").textContent = member ? "Buyer" : "Seller";
+    $("[data-checkout-price-label]").textContent = "Price per " + (rosin ? "rosin" : "box");
+    $("[data-checkout-price-help]").textContent = member ? "Member price is fixed. No seller commission." : "Enter the actual customer price. It applies to the whole checkout.";
+    const units = checkoutCorrection.rows.reduce((sum,row) => sum + num(row.allocationBags),0) / (rosin ? 6 : 60);
+    const cents = price.value.trim() ? previewTotalCents(units,price.value) : null;
+    const valid = cents !== null && cents > 0;
+    const grower = valid ? Math.round(cents * 70 / 100) : 0, seller = valid && !member ? Math.round(cents * 15 / 100) : 0;
+    $("[data-checkout-total]").textContent = valid ? money.format(cents / 100) : "Enter a valid price";
+    $("[data-checkout-growers]").textContent = valid ? money.format(grower / 100) : "—";
+    $("[data-checkout-commission-label]").textContent = member ? "Seller commission · none" : "Seller · 15%";
+    $("[data-checkout-commission]").textContent = valid ? money.format(seller / 100) : "—";
+    $("[data-checkout-gang]").textContent = valid ? money.format((cents - grower - seller) / 100) : "—";
+    const paid = checkoutCorrection.rows.reduce((sum,row) => sum + (row.growerPaidAt ? Math.round(num(row.growerPayout)*100) : 0) + (row.sellerPaidAt ? Math.round(num(row.sellerPayout)*100) : 0),0) / 100;
+    $("[data-checkout-paid-warning]").textContent = (paid ? money.format(paid) + " is already marked paid. " : "") + "An already-paid amount or recipient cannot change. Unchanged paid shares stay paid. The recorded stock quantity and grower sources stay the same.";
+  }
+  async function submitCheckoutCorrection(form) {
+    if (state.busy || !checkoutCorrection) return;
+    if (!state.adminCode) { openAdmin(); return; }
+    if (pendingCheckoutCorrection) { await saveCheckoutCorrection(pendingCheckoutCorrection); return; }
+    if (!snapshotConfirmed || !state.capabilities?.harvestSaleCorrection) { correctionFeedback("Refresh before saving this correction. Your draft is still here."); return; }
+    const current = checkoutCorrection, generation = sessionGeneration;
+    const kind = form.checkoutKind.value, seller = form.checkoutPerson.value, reason = form.reason.value.trim();
+    if (!["customer","member"].includes(kind)) { correctionFeedback("Choose Customer sale or Member purchase."); return; }
+    if (!seller || !state.members.includes(seller) && seller !== current.rows[0].seller) { correctionFeedback("Choose a current member."); return; }
+    if (!reason) { correctionFeedback("Add a short correction reason."); return; }
+    updateCheckoutPreview();
+    const unitPrice = Number(form.checkoutPrice.value), divisor = current.group.product === "rosin" ? 6 : 60;
+    const units = current.rows.reduce((sum,row) => sum + num(row.allocationBags),0) / divisor;
+    const cents = form.checkoutPrice.value.trim() ? previewTotalCents(units,unitPrice) : null;
+    if (cents === null || cents <= 0) { correctionFeedback("Enter a positive price with no more than two decimal places."); return; }
+    const payload = { id: current.id, record: { memberPurchase: kind === "member", seller: seller, unitPrice: unitPrice }, reason: reason };
+    let preview, approved = false;
+    beginBusy("save",form); correctionFeedback("Checking the saved sale and paid amounts...","pending");
+    try {
+      const result = await request("previewHarvestSaleCorrection",payload);
+      if (generation !== sessionGeneration || checkoutCorrection !== current || !state.adminCode || !$("[data-correction-dialog]").open) return;
+      if (form.checkoutKind.value !== kind || form.checkoutPerson.value !== seller || form.reason.value.trim() !== reason || Number(form.checkoutPrice.value) !== unitPrice) throw new Error("The correction changed while it was being checked. Review it and save again.");
+      preview = result.data;
+      if (!preview?.expectedToken || !preview.before || !preview.after) throw new Error("The correction preview could not be confirmed. Refresh and try again.");
+      const before = preview.before, after = preview.after;
+      $("[data-checkout-total]").textContent = money.format(after.gross);
+      $("[data-checkout-growers]").textContent = money.format(after.growerPayout);
+      $("[data-checkout-commission]").textContent = money.format(after.sellerPayout);
+      $("[data-checkout-gang]").textContent = money.format(num(after.gangPayout) + num(after.supplyDeduction));
+      approved = confirm("Save this whole " + saleQuantity(current.group) + " correction?\n\nType: " + (current.group.memberPurchase ? "Member purchase" : "Customer sale") + " → " + (kind === "member" ? "Member purchase" : "Customer sale") + "\n" + (current.group.memberPurchase ? "Buyer: " : "Seller: ") + current.group.seller + " → " + (kind === "member" ? "Buyer: " : "Seller: ") + seller + "\nTotal: " + money.format(before.gross) + " → " + money.format(after.gross) + "\nGrowers: " + money.format(before.growerPayout) + " → " + money.format(after.growerPayout) + "\nSeller commission: " + money.format(before.sellerPayout) + " → " + money.format(after.sellerPayout) + "\nGang after supplies: " + money.format(before.gangPayout) + " → " + money.format(after.gangPayout) + "\nSupply recovery: " + money.format(before.supplyDeduction) + " → " + money.format(after.supplyDeduction) + "\n\nAlready-paid shares stay paid. Stock is unchanged.\nReason: " + reason);
+      correctionFeedback(approved ? "" : "Nothing changed.","success");
+    } catch (error) {
+      if (generation === sessionGeneration) correctionFeedback(error.message);
+    } finally { if (generation === sessionGeneration) endBusy(); }
+    if (!approved || generation !== sessionGeneration || checkoutCorrection !== current || !state.adminCode) return;
+    let saved;
+    try { saved = storeCheckoutCorrection(Object.assign({},payload,{expectedToken:preview.expectedToken}),current.group); }
+    catch (_) { correctionFeedback("This tab cannot keep a safe correction retry. Enable browser storage before saving."); return; }
+    await saveCheckoutCorrection(saved);
+  }
+  async function saveCheckoutCorrection(saved) {
+    if (state.busy || !state.adminCode || saved !== pendingCheckoutCorrection) return;
+    const generation = sessionGeneration, current = checkoutCorrection, form = $("#correctionForm");
+    lockCheckoutFields(true);
+    const ok = await mutateWith(async function () {
+      try { return await request("updateHarvestSaleGroup",saved.payload); }
+      catch (error) {
+        if (generation === sessionGeneration && error.unconfirmedSave) snapshotConfirmed = false;
+        if (generation === sessionGeneration && !error.unconfirmedSave && !/access code denied|manager password denied|manager access is not configured|session has ended/i.test(error.message)) clearCheckoutCorrection(saved);
+        throw error;
+      }
+    },"Whole sale corrected. Stock and unchanged paid shares were preserved.",form,saved);
+    if (generation !== sessionGeneration) return;
+    if (ok) {
+      if (clearCheckoutCorrection(saved)) { if (checkoutCorrection === current) closeCorrection(); renderManagerSales(); }
+      else { lockCheckoutFields(true); correctionFeedback("Correction saved. Reload this tab before another edit because its retry record could not be cleared."); }
+    } else if (pendingCheckoutCorrection === saved) {
+      lockCheckoutFields(true); correctionFeedback("The correction could not be confirmed. Use Check previous correction to finish the same save safely.");
+    } else { lockCheckoutFields(false); updateCheckoutPreview(); }
+  }
   function openCorrection(type, id) {
     if (!state.adminCode) { state.pendingView = "manager"; openAdmin(); return; }
     const isGrow = type === "grow";
     const isSupply = type === "supply";
     const record = (isGrow ? state.grows : isSupply ? state.supplies : state.sales).find(function (row) { return String(row.id) === String(id); });
     if (!record) { toast("That record could not be found."); return; }
-    if (type === "sale" && record.harvestStock === true) { toast("Void the whole mistaken sale, then enter it again correctly."); return; }
+    if (type === "sale" && record.harvestStock === true) { openCheckoutCorrection(id); return; }
     if (type === "sale" && record.product === "rosin") { toast("Delete the mistaken rosin sale, then log the corrected quantity."); return; }
     const dialog = $("[data-correction-dialog]");
     const form = $("#correctionForm");
+    checkoutCorrection = null;
     form.reset();
+    lockCheckoutFields(false);
+    correctionFeedback("");
     form.dataset.ownGrow = record.ownGrow === true ? "true" : "false";
     form.recordType.value = type;
     form.recordId.value = id;
     setCorrectionGroup($("[data-correction-grow]"), isGrow);
     setCorrectionGroup($("[data-correction-supply]"), isSupply);
     setCorrectionGroup($("[data-correction-sale]"), !isGrow && !isSupply);
+    setCorrectionGroup($("[data-correction-checkout]"), false);
     $("[data-correction-title]").textContent = isGrow ? "Correct grow entry" : isSupply ? "Correct supply purchase" : "Correct sale";
     if (isGrow) {
       form.growDate.value = dateInputValue(record.timestamp);
@@ -1003,6 +1198,7 @@
     if (!dialog.open) dialog.showModal();
   }
   function closeCorrection() {
+    checkoutCorrection = null;
     const dialog = $("[data-correction-dialog]");
     if (dialog.open) dialog.close();
   }
@@ -1415,6 +1611,7 @@
       panel.hidden = panel.dataset.viewPanel !== name;
       panel.classList.toggle("active", panel.dataset.viewPanel === name);
     });
+    if (name === "manager") renderManagerSales();
     $$("[data-view]").forEach(function (button) {
       button.setAttribute("aria-current", button.dataset.view === name ? "page" : "false");
     });
@@ -1428,9 +1625,9 @@
   async function mutate(action, payload, successMessage, feedbackForm) {
     return mutateWith(function () { return request(action, payload); }, successMessage, feedbackForm);
   }
-  async function mutateWith(operation, successMessage, feedbackForm) {
+  async function mutateWith(operation, successMessage, feedbackForm, correctionRetry) {
     if (state.busy) return false;
-    if (!snapshotConfirmed) {
+    if (!snapshotConfirmed && !(correctionRetry && correctionRetry === pendingCheckoutCorrection && state.accessCode && state.adminCode)) {
       const message = "Refresh the tracker before saving. Your draft is still here.";
       if (feedbackForm) setFormFeedback(feedbackForm, message, "error"); else toast(message);
       return false;
@@ -1848,6 +2045,7 @@
   $("#correctionForm").addEventListener("submit", async function (event) {
     event.preventDefault();
     const form = event.currentTarget;
+    if (form.recordType.value === "checkout") { await submitCheckoutCorrection(form); return; }
     if (form.recordType.value === "supply") syncSupplyPrice(form, true);
     const data = Object.fromEntries(new FormData(form));
     if (!String(data.reason || "").trim()) { toast("Add a short correction reason."); return; }
@@ -1977,6 +2175,10 @@
     }
     const editGrow = event.target.closest("[data-edit-grow]");
     if (editGrow) openCorrection("grow", editGrow.dataset.editGrow);
+    const editCheckout = event.target.closest("[data-edit-sale-group]");
+    if (editCheckout) { openCheckoutCorrection(editCheckout.dataset.editSaleGroup); return; }
+    const checkCheckout = event.target.closest("[data-check-sale-correction]");
+    if (checkCheckout && pendingCheckoutCorrection) { openCheckoutCorrection(pendingCheckoutCorrection.payload.id); return; }
     const editSale = event.target.closest("[data-edit-sale]");
     if (editSale) openCorrection("sale", editSale.dataset.editSale);
     const editSupply = event.target.closest("[data-edit-supply]");
@@ -2089,6 +2291,8 @@
     updateSalePreview();
   });
   $("#correctionForm").saleMemberPurchase.addEventListener("change", updateCorrectionPurchaseMode);
+  $("#correctionForm").checkoutKind.addEventListener("change", updateCheckoutPreview);
+  $("#correctionForm").checkoutPrice.addEventListener("input", updateCheckoutPreview);
   $("#correctionForm").supplyItem.addEventListener("input", function () { syncSupplyPrice($("#correctionForm"), true); });
   $("#correctionForm").supplyItem.addEventListener("change", function () { syncSupplyPrice($("#correctionForm"), true); });
   $("#supplyForm").addEventListener("input", updateSupplyPreview);
@@ -2117,6 +2321,7 @@
     }, true);
   });
   $("#ledgerSearch").addEventListener("input", renderLedger);
+  $("#managerSaleSearch").addEventListener("input", renderManagerSales);
   $("#ledgerType").addEventListener("change", renderLedger);
   $("#ledgerWeek").addEventListener("change", renderLedger);
   $("[data-access-dialog]").addEventListener("cancel", function (event) { event.preventDefault(); });
