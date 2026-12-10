@@ -16,7 +16,7 @@
   const decimalMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: config.CURRENCY || "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = { format: function (value) { const amount = rounded(value); return (Number.isInteger(amount) ? wholeMoney : decimalMoney).format(amount); } };
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-  const dateTime = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "2-digit", hour: "numeric", minute: "2-digit" });
+  const trackerTime = window.TrackerTime;
   let toastTimer;
   let sessionGeneration = 0;
   let adminVerification = 0;
@@ -312,17 +312,29 @@
     return row.product === "rosin" ? quantity(units, "rosin", "rosin") : quantity(units, "box", "boxes");
   }
   function formatDate(value) {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "Unknown date" : dateTime.format(date);
+    return trackerTime.format(value);
   }
   function nowInput() {
-    const date = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
-    return date.toISOString().slice(0, 16);
+    return trackerTime.input();
+  }
+  function setCurrentDate(field, instant = Date.now()) {
+    field.value = trackerTime.input(instant);
+    trackerTime.bindInput(field);
   }
   function dateInputValue(value) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return nowInput();
-    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    // Older unconfirmed requests may contain a wall time. Display it verbatim;
+    // its immutable retry payload is never reinterpreted or rewritten here.
+    return trackerTime.input(value) || (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(String(value)) ? String(value).slice(0,16) : "");
+  }
+  function correctionDate(field, value) {
+    field.value = dateInputValue(value);
+    field.dataset.originalTimestamp = value;
+    trackerTime.bindInput(field);
+  }
+  function revealDateError(field) {
+    const details = field.closest?.("details");
+    if (details) details.open = true;
+    field.focus?.();
   }
   function splitSale(boxes, price, supplyBalance = supplySummary().outstanding, memberPurchase = false) {
     if (memberPurchase && !memberBoxPreviewPrice(price)) return null;
@@ -1259,14 +1271,14 @@
     setCorrectionGroup($("[data-correction-checkout]"), false);
     $("[data-correction-title]").textContent = isGrow ? "Correct grow entry" : isSupply ? "Correct supply purchase" : "Correct sale";
     if (isGrow) {
-      form.growDate.value = dateInputValue(record.timestamp);
+      correctionDate(form.growDate, record.timestamp);
       setRecordSelectValue(form.growGrower, record.grower);
       setRecordSelectValue(form.growStrain, record.strain);
       form.growTrimmings.value = growTrimmings(record);
       form.growPrice.value = num(record.unitPrice);
       form.growNotes.value = record.notes || "";
     } else if (isSupply) {
-      form.supplyDate.value = dateInputValue(record.timestamp);
+      correctionDate(form.supplyDate, record.timestamp);
       setRecordSelectValue(form.supplyBuyer, record.buyer);
       form.supplyItem.value = record.item || "";
       form.supplyQuantity.value = num(record.quantity);
@@ -1280,7 +1292,7 @@
       syncSupplyPrice(form, true);
       form.supplyNotes.value = record.notes || "";
     } else {
-      form.saleDate.value = dateInputValue(record.timestamp);
+      correctionDate(form.saleDate, record.timestamp);
       setRecordSelectValue(form.saleSeller, record.seller);
       setRecordSelectValue(form.saleGrower, record.grower);
       setRecordSelectValue(form.saleStrain, record.strain);
@@ -1510,7 +1522,8 @@
       if (!Array.from(form.seller.options).some(function (option) { return option.value === pendingSale.seller; })) form.seller.add(new Option(pendingSale.seller, pendingSale.seller));
       form.seller.value = pendingSale.seller;
       pendingSale.lines.forEach(function (line) { addSaleLine(line); });
-      form.date.value = pendingSale.timestamp;
+      form.date.value = dateInputValue(pendingSale.timestamp);
+      trackerTime.bindInput(form.date);
       form.reference.value = pendingSale.reference;
       form.elements.entryKind.value = pendingSale.ownGrow ? "own" : pendingSale.memberPurchase === true ? "member" : "customer";
       form.dataset.dateEdited = "true";
@@ -1628,7 +1641,7 @@
     delete form.dataset.memberChosen;
     delete form.dataset.dateEdited;
     delete form.dataset.draftEdited;
-    form.date.value = nowInput();
+    setCurrentDate(form.date);
     $$("details", form).forEach(function (details) { details.open = false; });
     applyMemberDefaults();
     if (form.id === "saleForm") { boxStockMode = "auto"; boxChosenGrowers = []; $("#saleLines").replaceChildren(); addSaleLine(repeatSaleLine()); updateSalePurchaseMode(); $("#saleReceipt").hidden = true; updateSalePreview(); }
@@ -1648,8 +1661,10 @@
     }
   }
   function entryTimestamp(form) {
-    if (form.dataset.dateEdited !== "true") form.date.value = nowInput();
-    return form.date.value;
+    if (form.dataset.dateEdited === "true") return trackerTime.fromField(form.date);
+    const instant = new Date().toISOString();
+    setCurrentDate(form.date, instant);
+    return instant;
   }
   function updateGrowPreview() {
     const count = Number($("#growForm").trimmings.value);
@@ -1717,7 +1732,7 @@
     });
     $("[data-more-nav]").classList.toggle("active", ["ledger", "manager"].includes(name));
     const form = { intake: $("#growForm"), supplies: $("#supplyForm"), sales: $("#saleForm") }[name];
-    if (form && form.dataset.dateEdited !== "true" && !(form.id === "saleForm" && pendingSale)) form.date.value = nowInput();
+    if (form && form.dataset.dateEdited !== "true" && !(form.id === "saleForm" && pendingSale)) setCurrentDate(form.date);
     if (updateHash !== false) history.replaceState(null, "", "#" + name);
     if (updateHash !== false) $("#app-main").focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -2021,7 +2036,7 @@
     download(filename, new Blob([csv], { type: "text/csv;charset=utf-8" }));
   }
   function exportData(type) {
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = trackerTime.fileDate();
     if (type === "backup") {
       const audit = { harvestStock: state.harvestStock || [], rosinPresses: state.rosinPresses || [], rosinStock: state.rosinStock || [], exportedAt: new Date().toISOString(), wave: config.WAVE_LABEL || "", members: state.members, strains: state.strains, grows: state.grows, supplies: state.supplies, sales: state.sales, corrections: state.corrections, weeks: state.weeks, activeWeek: state.activeWeek };
       download("clown-tent-audit-" + stamp + ".json", new Blob([JSON.stringify(audit, null, 2)], { type: "application/json" }));
@@ -2031,7 +2046,7 @@
       csvDownload("clown-tent-payouts-" + stamp + ".csv", [["Member", "Grower due", "Seller due", "Supply reimbursements due", "Total due"]].concat(payoutSummary().people.map(function (row) { return [row.name, row.grower, row.seller, row.supplies, row.total]; })));
       return;
     }
-    csvDownload("clown-tent-ledger-" + stamp + ".csv", [["Date", "Type", "Grower", "Seller / member buyer", "Supply buyer", "Item / strain", "Trimmings (grow)", "Supply quantity", "Boxes (sale)", "Unit price / cost", "Gross", "Supplies from gang share", "Grower payout", "Gang keeps", "Seller payout", "Reference / notes", "Sale group", "Sale type", "Rosin pressed", "Rosin sold", "Allocated bags"]].concat(ledgerRows().map(function (row) {
+    csvDownload("clown-tent-ledger-" + stamp + ".csv", [["Date (UTC ISO)", "Type", "Grower", "Seller / member buyer", "Supply buyer", "Item / strain", "Trimmings (grow)", "Supply quantity", "Boxes (sale)", "Unit price / cost", "Gross", "Supplies from gang share", "Grower payout", "Gang keeps", "Seller payout", "Reference / notes", "Sale group", "Sale type", "Rosin pressed", "Rosin sold", "Allocated bags"]].concat(ledgerRows().map(function (row) {
       return [row.timestamp, row.type, row.grower || "", row.seller || "", row.buyer || "", row.item || row.strain || "", row.type === "grow" ? growTrimmings(row) : "", row.type === "supply" ? row.quantity : "", row.type === "sale" && row.product !== "rosin" ? row.boxes : "", row.type === "supply" ? row.unitCost : row.unitPrice, row.gross || "", row.supplyDeduction || "", row.growerPayout || "", row.gangPayout || "", row.type === "sale" ? num(row.sellerPayout) : "", row.reference || row.notes || "", row.saleGroupId || "", row.type === "sale" ? saleKind(row) : "", row.type === "press" ? row.quantity : "", row.type === "sale" && row.product === "rosin" ? row.quantity : "", row.harvestStock === true ? row.allocationBags : ""];
     })));
   }
@@ -2075,25 +2090,29 @@
     event.preventDefault();
     if (state.busy || growPressPending()) return;
     const form = event.currentTarget;
-    entryTimestamp(form);
+    let timestamp;
+    try { timestamp = entryTimestamp(form); }
+    catch (error) { setFormFeedback(form,error.message,"error"); revealDateError(form.date); return; }
     const data = Object.fromEntries(new FormData(form));
     const trimmings = num(data.trimmings);
     if (!Number.isInteger(trimmings) || trimmings < 1) { setFormFeedback(form, "Enter a whole number of trimmings.", "error"); return; }
-    const ok = await mutate("addGrow", { record: { timestamp: data.date, grower: data.grower, strain: data.strain, trimmings: trimmings, unitPrice: num(data.price), notes: data.notes } }, "Saved " + quantity(trimmings, "trimming", "trimmings") + " of " + data.strain + " for " + data.grower + ".", form);
+    const ok = await mutate("addGrow", { record: { timestamp: timestamp, grower: data.grower, strain: data.strain, trimmings: trimmings, unitPrice: num(data.price), notes: data.notes } }, "Saved " + quantity(trimmings, "trimming", "trimmings") + " of " + data.strain + " for " + data.grower + ".", form);
     if (ok) resetEntryForm(form, data);
   });
   $("#supplyForm").addEventListener("submit", async function (event) {
     event.preventDefault();
     const form = event.currentTarget;
     syncSupplyPrice(form);
-    entryTimestamp(form);
+    let timestamp;
+    try { timestamp = entryTimestamp(form); }
+    catch (error) { setFormFeedback(form,error.message,"error"); revealDateError(form.date); return; }
     const data = Object.fromEntries(new FormData(form));
     const quantity = num(data.quantity);
     const item = isPaperItem(data.item) ? "Paper" : data.item;
     const unitCost = fixedPaperCost(item) ?? num(data.unitCost);
     if (!Number.isInteger(quantity) || quantity < 1) { setFormFeedback(form, "Enter a whole supply quantity.", "error"); return; }
     if (unitCost < 0) { setFormFeedback(form, "Supply cost cannot be negative.", "error"); return; }
-    const ok = await mutate("addSupply", { record: { timestamp: data.date, buyer: data.buyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.notes } }, "Saved supplies. " + data.buyer + " is owed " + money.format(quantity * unitCost) + " for this purchase.", form);
+    const ok = await mutate("addSupply", { record: { timestamp: timestamp, buyer: data.buyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.notes } }, "Saved supplies. " + data.buyer + " is owed " + money.format(quantity * unitCost) + " for this purchase.", form);
     if (ok) resetEntryForm(form, data);
   });
   $("#saleForm").addEventListener("submit", async function (event) {
@@ -2139,7 +2158,10 @@
       if (!lines.length || lines.length > 100) { setFormFeedback(form, "Add between 1 and 100 strain rows.", "error"); return; }
       const order = selectedSaleOrder(), orderError = validateSaleOrder(order,"box",memberPurchase,form.seller.value,lines.reduce((sum,line) => sum + Number(line.boxes),0));
       if (orderError) { setFormFeedback(form,orderError,"error"); return; }
-      pendingSale = { timestamp: entryTimestamp(form), seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
+      let timestamp;
+      try { timestamp = entryTimestamp(form); }
+      catch (error) { setFormFeedback(form,error.message,"error"); revealDateError(form.date); return; }
+      pendingSale = { timestamp: timestamp, seller: form.seller.value, reference: form.reference.value, requestId: crypto.randomUUID(), lines: lines.map(function (line) { return Object.assign({}, line, { boxes: Number(line.boxes), unitPrice: Number(line.unitPrice) }); }) };
       if (order) pendingSale.orderId = order.id;
       if (state.capabilities.boxSplitVersion === 2) pendingSale.splitVersion = 2;
       if (harvestStockEnabled()) pendingSale.harvestStock = true;
@@ -2190,10 +2212,14 @@
     if (form.recordType.value === "supply") syncSupplyPrice(form, true);
     const data = Object.fromEntries(new FormData(form));
     if (!String(data.reason || "").trim()) { toast("Add a short correction reason."); return; }
+    const dateField = form.elements[data.recordType === "grow" ? "growDate" : data.recordType === "supply" ? "supplyDate" : "saleDate"];
+    let timestamp;
+    try { timestamp = trackerTime.fromField(dateField,dateField.dataset.originalTimestamp); }
+    catch (error) { correctionFeedback(error.message); revealDateError(dateField); return; }
     if (data.recordType === "grow") {
       const trimmings = num(data.growTrimmings);
       if (!Number.isInteger(trimmings) || trimmings < 1) { toast("Enter a whole number of trimmings."); return; }
-      const ok = await mutate("updateGrow", { id: data.recordId, reason: data.reason, record: { timestamp: data.growDate, grower: data.growGrower, strain: data.growStrain, trimmings: trimmings, unitPrice: num(data.growPrice), notes: data.growNotes } }, "Grow correction saved to the audit history.");
+      const ok = await mutate("updateGrow", { id: data.recordId, reason: data.reason, record: { timestamp: timestamp, grower: data.growGrower, strain: data.growStrain, trimmings: trimmings, unitPrice: num(data.growPrice), notes: data.growNotes } }, "Grow correction saved to the audit history.");
       if (ok) closeCorrection();
       return;
     }
@@ -2205,7 +2231,7 @@
       if (!Number.isInteger(quantity) || quantity < 1) { toast("Supply quantity must be a whole number."); return; }
       if (unitCost < 0) { toast("Supply cost cannot be negative."); return; }
       if (!confirm("Save this supply correction? Changing who paid or the amount will reopen its reimbursement.")) return;
-      const ok = await mutate("updateSupply", { id: data.recordId, reason: data.reason, record: { timestamp: data.supplyDate, buyer: data.supplyBuyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.supplyNotes } }, "Supply correction saved to the audit history.");
+      const ok = await mutate("updateSupply", { id: data.recordId, reason: data.reason, record: { timestamp: timestamp, buyer: data.supplyBuyer, item: item, quantity: quantity, unitCost: unitCost, notes: data.supplyNotes } }, "Supply correction saved to the audit history.");
       if (ok) closeCorrection();
       return;
     }
@@ -2215,7 +2241,7 @@
     if (form.dataset.ownGrow === "true" && (memberPurchase || num(data.salePrice) !== OWN_BOX_PRICE || data.saleSeller !== data.saleGrower)) { toast("Own-grown boxes stay at $2,000, with the same person as grower and seller."); return; }
     if (memberPurchase && !state.capabilities.memberPurchase) { toast("Refresh before correcting a member purchase."); return; }
     if (!confirm("Save this correction? Affected payouts will reopen for manager confirmation.")) return;
-    const ok = await mutate("updateSale", { id: data.recordId, reason: data.reason, record: { timestamp: data.saleDate, seller: data.saleSeller, grower: data.saleGrower, strain: data.saleStrain, boxes: boxes, unitPrice: num(data.salePrice), reference: data.saleReference, memberPurchase: memberPurchase } }, "Sale correction saved. Any affected payouts were reopened.");
+    const ok = await mutate("updateSale", { id: data.recordId, reason: data.reason, record: { timestamp: timestamp, seller: data.saleSeller, grower: data.saleGrower, strain: data.saleStrain, boxes: boxes, unitPrice: num(data.salePrice), reference: data.saleReference, memberPurchase: memberPurchase } }, "Sale correction saved. Any affected payouts were reopened.");
     if (ok) closeCorrection();
   });
   $("#pricingForm").addEventListener("submit", async function (event) {
@@ -2298,7 +2324,7 @@
     if (action === "admin-lock") { closeCorrection(); lockAdmin("Manager controls locked."); showView("dashboard"); }
     if (action === "close-correction") closeCorrection();
     if (action === "rollover-week") {
-      const suggested = "Week of " + new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date());
+      const suggested = "Week of " + trackerTime.weekDate();
       const label = prompt("Name the new tracking week. Shelf trimmings, supply costs, and unpaid balances will carry forward.", suggested);
       if (label && confirm("Close " + (state.activeWeek ? state.activeWeek.label : "the current week") + " and start " + label + "? No inventory or payout history will be deleted.")) {
         await mutate("rolloverWeek", { label: label }, "New tracking week started. Stock, supply costs, and balances carried forward.");
@@ -2491,9 +2517,9 @@
   if (window.createOrdersTracker) ordersTracker = window.createOrdersTracker({getState:()=>state,canWrite:()=>Boolean(state.accessCode && !state.busy && snapshotConfirmed),request,mutateWith,startSale:startOrderSale,esc,toast});
   addSaleLine();
   renderWaveDetails();
-  $("#growForm").date.value = nowInput();
-  $("#supplyForm").date.value = nowInput();
-  $("#saleForm").date.value = nowInput();
+  setCurrentDate($("#growForm").date);
+  setCurrentDate($("#supplyForm").date);
+  setCurrentDate($("#saleForm").date);
   const initialView = location.hash.slice(1);
   let requestedView = $$("[data-view]").some(function (button) { return button.dataset.view === initialView; }) ? initialView : "dashboard";
   if (["dashboard", "intake", "sales"].includes(requestedView)) {

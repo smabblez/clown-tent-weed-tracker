@@ -70,8 +70,7 @@
     function card(order) {
       const id = esc(order.id);
       const disabled = canWrite() ? "" : " disabled";
-      const date = new Date(order.timestamp);
-      const placed = Number.isFinite(date.getTime()) ? date.toLocaleDateString(undefined, {month:"short",day:"numeric"}) : "";
+      const placed = window.TrackerTime.format(order.timestamp);
       const filled = count.format(order.fulfilledQuantity) + " of " + units(order.quantity, order.product) + " filled";
       return '<article class="order-item"><div class="order-item-head"><h3>' + esc(order.customer) +
         '</h3><strong>' + units(order.remainingQuantity, order.product) + ' left</strong></div><p class="order-meta">' +

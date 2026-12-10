@@ -2,6 +2,7 @@
   "use strict";
   window.createRosinTracker = function createRosinTracker(deps) {
     const { request, mutateWith, getState, canWrite, esc, money, nowInput, paymentReminder } = deps;
+    const trackerTime = window.TrackerTime;
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const pressForm = $("#rosinPressForm"), saleForm = $("#rosinSaleForm");
@@ -108,7 +109,7 @@
       if (!savedPending) return;
       const form = pendingForm(), r = savedPending.record;
       for (const name of ["quantity", "unitPrice", "reference"]) if (form.elements[name]) form.elements[name].value = r[name] === undefined ? "" : String(r[name]);
-      form.elements.date.value = r.timestamp;
+      setDateDisplay(form, trackerTime.input(r.timestamp) || String(r.timestamp).slice(0,16));
       form.dataset.dateEdited = "true";
       if (form === saleForm) {
         form.elements.mode.value = r.memberPurchase ? "member" : "customer";
@@ -191,7 +192,24 @@
       restoreFields(); renderChoices(); updatePreviews(); availability();
       if (savedPending && !saving) feedback(pendingForm(), "A previous save is unconfirmed. Check it below; the same entry will be retried safely.", "pending");
     }
-    function timestamp(form) { if (!form.dataset.dateEdited) form.elements.date.value = nowInput(); return form.elements.date.value; }
+    function setDateDisplay(form, value = nowInput()) {
+      form.elements.date.value = value;
+      trackerTime.bindInput(form.elements.date);
+    }
+    function timestamp(form) {
+      if (form.dataset.dateEdited === "true") {
+        try { return trackerTime.fromField(form.elements.date); }
+        catch (error) {
+          const details = form.elements.date.closest?.("details");
+          if (details) details.open = true;
+          form.elements.date.focus?.();
+          throw error;
+        }
+      }
+      const instant = new Date().toISOString();
+      setDateDisplay(form, trackerTime.input(instant));
+      return instant;
+    }
     function newRecord(form) {
       const f = form.elements, count = integer(f.quantity.value);
       if (!count || form === pressForm && !f.strain.value) throw Error("Enter a whole number of rosin and choose a strain when pressing.");
@@ -257,7 +275,7 @@
       if (ok && clearPending()) {
         form.elements.quantity.value = "";
         if (form.elements.reference) form.elements.reference.value = "";
-        delete form.dataset.dateEdited; form.elements.date.value = nowInput();
+        delete form.dataset.dateEdited; setDateDisplay(form);
         form.dataset.quantityEdited = "true";
         $$("details", form).forEach(node => { node.open = false; });
         if (form === saleForm) {
@@ -272,7 +290,7 @@
       if (savedPending || storageError) deps.onPendingChange?.();
     }
     forms.forEach(form => {
-      form.elements.date.value = nowInput();
+      setDateDisplay(form);
       form.addEventListener("submit", event => { event.preventDefault(); submit(form); });
       form.addEventListener("input", event => {
         if (savedPending || saving) return;
@@ -301,7 +319,7 @@
     $$("[data-rosin-stock-mode]").forEach(button => button.addEventListener("click", () => { if (savedPending || saving || !harvestSale() || saleForm.elements.mode.value !== "member") return; stockMode = button.dataset.rosinStockMode; saleForm.dataset.draftEdited = "true"; render(); }));
     function reset() {
       generation++; saving = false; lastHomeMember = ""; customerPrice = String(suggestedCustomerPrice()); stockMode = "auto"; chosenGrowers = [];
-      forms.forEach(form => { form.reset(); delete form.dataset.draftEdited; delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; delete form.dataset.memberChosen; feedback(form, ""); form.elements.date.value = nowInput(); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); });
+      forms.forEach(form => { form.reset(); delete form.dataset.draftEdited; delete form.dataset.quantityEdited; delete form.dataset.dateEdited; delete form.dataset.customerPriceEdited; delete form.dataset.memberChosen; feedback(form, ""); $$("select", form).forEach(select => { if (select.name !== "mode") select.innerHTML = '<option value=""></option>'; }); setDateDisplay(form); });
       $("[data-rosin-growers]").replaceChildren(); $("[data-rosin-receipt]").replaceChildren(); $("[data-rosin-receipt]").hidden = true;
       $("[data-rosin-press-preview]").textContent = ""; $("[data-rosin-sale-stock]").textContent = "";
       for (const name of ["gross","grower","seller","gang"]) $("[data-rosin-" + name + "]").textContent = money.format(0);
@@ -337,7 +355,7 @@
       else if (!f.seller.value && (getState().members || []).includes(getState().memberName)) f.seller.value = getState().memberName;
       stockMode = "auto"; chosenGrowers = []; f.strain.value = ""; f.quantity.value = String(order.remainingQuantity);
       customerPrice = String(suggestedCustomerPrice()); f.unitPrice.value = order.memberPurchase ? String(MEMBER_PRICE) : customerPrice;
-      f.reference.value = ("Order: " + order.customer).slice(0,80); f.date.value = nowInput();
+      f.reference.value = ("Order: " + order.customer).slice(0,80); setDateDisplay(saleForm);
       delete saleForm.dataset.dateEdited; delete saleForm.dataset.customerPriceEdited;
       saleForm.dataset.draftEdited = "true"; saleForm.dataset.quantityEdited = "true"; saleForm.dataset.memberChosen = "true";
       feedback(saleForm,""); $("[data-rosin-receipt]").hidden = true; render(); return true;
