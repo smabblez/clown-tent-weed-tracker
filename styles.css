@@ -239,3 +239,26 @@ table{font-size:.9375rem}th{font-size:.8125rem;letter-spacing:.04em}td small{fon
   .stock-plan { font-size:.77rem; gap:.3rem; }
   .stock-plan strong { font-size:.91rem; }
 }
+[data-order-search] { width:100%; margin-top:.75rem; min-height:44px; font-size:1rem; }
+.order-waiting { color:var(--gold); font-weight:650; font-size:.9rem; }
+.order-selected,.orders-panel,#rosinSaleForm,#saleForm { scroll-margin-top:10rem; }
+.order-selected { gap:.25rem .8rem; padding:.6rem .8rem; background:#1a2b16; border:1px solid #38532b; border-radius:12px; }
+.order-selected strong { flex:1 1 12rem; }
+.order-selected .text-button { color:var(--text); }
+[data-order-impact]:not(.stock-shortage),[data-grow-orders]:not(.stock-shortage),.sale-receipt .pickup-result { color:var(--green); font-weight:750; overflow-wrap:anywhere; }
+.order-item-head strong,[data-orders-summary],[data-order-impact] { overflow-wrap:anywhere; white-space:normal; }
+@media(max-width:420px) {
+  .orders-heading .order-actions { width:100%; justify-content:space-between; gap:.25rem; }
+  .orders-heading .order-actions button { font-size:.88rem; }
+  .order-selected { font-size:.91rem; }
+}
+.orders-heading p[data-orders-summary] { padding:0; background:none; border:0; line-height:1.4; font-size:.9rem; }
+.orders-heading .order-actions { flex-wrap:nowrap; }
+.orders-heading .order-actions button { white-space:nowrap; }
+@media(max-width:680px) {
+  .orders-heading { flex-direction:column; align-items:stretch; gap:.5rem; }
+  .orders-heading .order-actions { justify-content:space-between; flex-wrap:wrap; }
+  .orders-heading .order-actions button { padding:.5rem; }
+  .orders-heading .order-actions .text-button { padding-inline:0; }
+}
+[data-tracker-timezone].entry-hint { padding:0; margin:0 auto .6rem; background:none; border:none; text-align:center; color:var(--muted); font-size:.83rem; }

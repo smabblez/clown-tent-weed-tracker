@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261212.1">
+  <link rel="stylesheet" href="styles.css?v=20261212.2">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -43,7 +43,7 @@
     <p data-startup-message>Loading stock and payouts.</p>
   </section>
   <main id="app-main" tabindex="-1">
-    <p class="entry-hint" data-tracker-timezone>All dates and times use Central time (Chicago, CST/CDT).</p>
+    <p class="entry-hint" data-tracker-timezone>All times are Central (Chicago).</p>
     <aside class="sync-notice" data-sync-notice role="status" hidden>
       <p data-sync-message></p>
       <button class="button secondary" type="button" data-action="refresh">Retry refresh</button>
@@ -117,6 +117,7 @@
             <label><span>Notes <i>optional</i></span><textarea name="notes" rows="2" placeholder="Batch or anything worth remembering"></textarea></label>
           </div></details>
           <p class="entry-hint" data-grow-preview>1 trimming = 4 raw bags.</p>
+          <p class="entry-hint" data-grow-orders aria-live="polite" hidden></p>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <button class="button primary full" type="submit">Save grow</button>
           <button class="button secondary full" type="button" data-go="intake" data-after-grow hidden>Press this harvest</button>
@@ -167,7 +168,7 @@
       <section class="panel orders-panel" data-orders-panel aria-labelledby="orders-heading" hidden>
         <div class="panel-heading orders-heading">
           <div><h2 id="orders-heading">Pending orders</h2><p class="entry-hint" data-orders-summary aria-live="polite"></p></div>
-          <div class="order-actions"><button type="button" class="text-button" data-action="refresh" aria-label="Refresh orders">Refresh</button><button class="button secondary" type="button" data-order-new aria-expanded="false" aria-controls="order-entry">Add order</button></div>
+          <div class="order-actions"><button type="button" class="text-button" data-order-jump hidden>Skip to sale ↓</button><button type="button" class="text-button" data-action="refresh" aria-label="Refresh orders">Refresh</button><button class="button secondary" type="button" data-order-new aria-expanded="false" aria-controls="order-entry">Add order</button></div>
         </div>
         <div class="stock-plan" data-stock-plan aria-live="polite" hidden></div>
         <form id="order-entry" class="tracker-form order-entry" data-order-form hidden>
@@ -185,9 +186,12 @@
           <div class="order-actions"><button class="button primary" type="submit">Save order</button><button type="button" class="text-button" data-order-dismiss>Close</button></div>
           <p class="form-feedback" data-form-feedback role="status" hidden></p>
         </form>
-        <div class="order-list" data-order-list></div>
-        <details class="order-history" data-order-history hidden><summary>Order history</summary><div data-order-closed></div></details>
-        <div class="order-selected" data-order-selected hidden><strong data-order-selected-label></strong><button type="button" class="text-button" data-order-unlink>Switch to regular sale</button></div>
+        <div data-order-queue>
+          <input type="search" data-order-search aria-label="Search pending orders" placeholder="Search by name or note" autocomplete="off" hidden>
+          <div class="order-list" data-order-list></div>
+          <details class="order-history" data-order-history hidden><summary>Order history</summary><div data-order-closed></div></details>
+        </div>
+        <div class="order-selected" data-order-selected hidden><strong data-order-selected-label></strong><button type="button" class="text-button" data-order-unlink>Clear pickup</button></div>
       </section>
       <div data-rosin-sale>
       <h2 class="sr-only" id="rosin-sales-title">Rosin</h2>
@@ -364,8 +368,8 @@
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="tracker-time.js?v=20261209.2"></script>
   <script src="config.js?v=20261121"></script>
-  <script src="orders.js?v=20261212.1"></script>
-  <script src="rosin.js?v=20261212.1"></script>
-  <script src="app.js?v=20261212.1"></script>
+  <script src="orders.js?v=20261212.2"></script>
+  <script src="rosin.js?v=20261212.2"></script>
+  <script src="app.js?v=20261212.2"></script>
 </body>
 </html>
