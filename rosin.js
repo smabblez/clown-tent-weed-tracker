@@ -163,6 +163,7 @@
       $("[data-rosin-sale-stock]").textContent = harvestSale() ? count > ready ? shortageMessage(sale.strain.value, count) : availableBags(sale.strain.value).toLocaleString("en-US") + " bags in the ledger · enough for up to " + ready.toLocaleString("en-US") + " rosin" + (!ready ? ". Log missing harvests in Grow." : count ? ". Uses " + (count * 6).toLocaleString("en-US") + " bags." : "") : ready + " ready" + (sale.strain.value ? " · " + sale.strain.value : "") + (!ready ? ". Press raw bags before selling." : count > ready ? ". Enter a smaller quantity or press more stock." : "");
       $("[data-rosin-sale-stock]").classList.toggle("stock-shortage", harvestSale() && count > ready);
       if (selectionMessage()) $("[data-rosin-sale-stock]").textContent = selectionMessage();
+      deps.showOrderImpact(saleForm, "rosin", savedPending || count > ready ? 0 : count);
       const gross = count && cents !== null ? count*cents : 0, grower = Math.round(gross*70/100), seller = member ? 0 : Math.round(gross*15/100);
       for (const [name, amount] of Object.entries({gross, grower, seller, gang:gross-grower-seller})) $("[data-rosin-" + name + "]").textContent = money.format(amount/100);
     }

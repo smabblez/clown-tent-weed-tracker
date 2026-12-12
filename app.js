@@ -128,6 +128,29 @@
     });
     return Array.from(strains, ([strain, bags]) => ({ strain: strain, bags: bags }));
   }
+  // Orders have no strain until checkout. Only whole units of each strain count.
+  function stockPlan(extraProduct, extraQuantity = 0) {
+    if (!harvestStockEnabled() || !state.capabilities?.pendingOrders) return null;
+    const inventory = harvestInventory();
+    const capacity = inventory.reduce((sum, row) => sum + Math.floor(row.bags / 6), 0);
+    const boxCapacity = inventory.reduce((sum, row) => sum + Math.floor(row.bags / 60), 0);
+    let boxes = extraProduct === "box" ? extraQuantity : 0;
+    let rosin = extraProduct === "rosin" ? extraQuantity : 0;
+    for (const order of state.orders || []) {
+      if (order.status !== "open") continue;
+      const remaining = Number(order.remainingQuantity);
+      if (!Number.isSafeInteger(remaining) || remaining < 1) continue;
+      if (order.product === "box") boxes += remaining;
+      if (order.product === "rosin") rosin += remaining;
+    }
+    const demand = rosin + boxes * 10;
+    const balance = capacity - demand;
+    const missingBoxes = Math.max(0, boxes - boxCapacity);
+    const boxWarning = missingBoxes ? "Short " + quantity(missingBoxes, "whole box", "whole boxes") + ". Each needs 60 bags of one strain." : "";
+    const boxLimited = missingBoxes > 0 && balance >= 0;
+    const balanceText = boxLimited ? "-" + quantity(missingBoxes, "box", "boxes") : number.format(balance) + " rosin";
+    return { capacity, demand, balance, balanceText, boxDemand: boxes, spareBoxes: boxCapacity - boxes, boxWarning, short: balance < 0 || missingBoxes > 0 };
+  }
   function selectedBoxGrowers() {
     if (!harvestBoxEntry() || !memberPurchaseActive()) return undefined;
     if (pendingSale) { const names = Array.from(new Set(pendingSale.lines.flatMap(line => line.preferredGrowers || []))); return names.length ? names : undefined; }
@@ -736,12 +759,26 @@
     const boxes = simple ? inventory.reduce((sum, row) => sum + Math.floor(row.bags / 60), 0) : 0;
     const gross = currentSales.reduce(function (sum, sale) { return sum + num(sale.gross); }, 0);
     const owed = payouts.people.reduce(function (sum, person) { return sum + person.total; }, 0);
+    const plan = stockPlan();
+    const capacityText = "Could make up to " + quantity(ready, "rosin", "rosin") + " or " + quantity(boxes, "box", "boxes");
+    let stockMetric = simple ? metric("Unsold harvest", quantity(bags, "bag", "bags"), capacityText)
+      : metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand");
+    const stockDetail = $("[data-inventory-balance]");
+    stockDetail.hidden = !plan?.demand;
+    if (plan?.demand) {
+      const equivalent = Math.abs(plan.balance) / 10;
+      const detail = plan.boxWarning || (plan.balance < 0 ? quantity(equivalent, "box", "boxes") + " short" :
+        plan.balance === 0 ? "All stock spoken for" : number.format(plan.capacity) + " possible · " + number.format(plan.demand) + " ordered");
+      stockMetric = metric("Stock after orders", plan.balanceText, detail);
+      stockDetail.textContent = quantity(bags, "bag", "bags") + " on hand · up to " + quantity(boxes, "whole box", "whole boxes") + ". One box equals 10 rosin.";
+    }
     $("#dashboardMetrics").innerHTML = [
-      simple ? metric("Unsold harvest", quantity(bags, "bag", "bags"), "Could make up to " + quantity(ready, "rosin", "rosin") + " or " + quantity(boxes, "box", "boxes")) : metric("Rosin ready to sell", number.format(ready), quantity(bags, "raw bag", "raw bags") + " on hand"),
+      stockMetric,
       metric("Supply balance", money.format(supplies.outstanding), currentSupplies.length + " purchases this week"),
       metric("Sales this week", money.format(gross), quantity(groupedSales(currentSales).length, "recorded sale", "recorded sales")),
       metric("Member payouts due", money.format(owed), payouts.people.length + " members owed"),
     ].join("");
+    $("#dashboardMetrics .metric").classList.toggle("stock-deficit", !!plan?.short);
     $("#inventoryTable").innerHTML = inventory.length ? table(
       simple ? ["Strain", "Bags in the ledger"] : ["Grower", "Strain", "Raw bags", "Ready rosin"],
       inventory.map(function (row) {
@@ -754,7 +791,7 @@
     }).join("") : empty("Nothing owed right now. Sales and supply purchases create member payouts.");
     const recent = ledgerRows(true).slice(0, 7);
     $("#recentActivity").innerHTML = recent.length ? recent.map(activityHtml).join("") : empty("Activity will appear here after the first grow, supply purchase, or sale.");
-    $("[data-wave-start]").hidden = state.grows.length + state.supplies.length + state.sales.length > 0;
+    $("[data-wave-start]").hidden = state.grows.length + state.supplies.length + state.sales.length + (state.orders || []).length > 0;
     $("[data-roster-count]").textContent = String(state.members.length);
     $("#crewRoster").innerHTML = state.members.map(function (name) {
       const initials = String(name).split(/\s+/).map(function (part) { return part[0] || ""; }).join("").slice(0, 2);
@@ -1889,6 +1926,27 @@
     const recovery = Math.min(gangShare, Math.max(0, Math.round(supplyBalance * 100)));
     return { totals: { gross: gross, grower: grower, seller: seller, supplyDeduction: recovery, gang: gangShare - recovery }, growers: new Map() };
   }
+  function showOrderImpact(form, product, amount) {
+    const hint = $("[data-order-impact]", form);
+    const linked = selectedSaleOrder();
+    // A linked sale reduces stock and outstanding demand by the same amount.
+    const plan = !linked && Number.isSafeInteger(amount) && amount > 0 ? stockPlan() : null;
+    hint.hidden = !plan?.demand;
+    if (hint.hidden) return;
+    const after = plan.balance - amount * (product === "box" ? 10 : 1);
+    // Selling rosin of a specific strain can break up the last complete box.
+    let boxesUsed = product === "box" ? amount : 0;
+    if (product === "rosin" && plan.boxDemand && form.elements.strain.value) {
+      const strain = harvestInventory().find(row => row.strain === form.elements.strain.value);
+      if (strain) boxesUsed = Math.floor(strain.bags / 60) - Math.floor((strain.bags - amount * 6) / 60);
+    }
+    const insufficientBoxes = plan.boxDemand > 0 && plan.spareBoxes < boxesUsed;
+    hint.hidden = after >= 0 && !insufficientBoxes;
+    if (hint.hidden) return;
+    const reason = after < 0 ? "Open orders would be short by " + number.format(-after) + " rosin." :
+      "This sale would leave too few whole boxes for open orders.";
+    hint.textContent = reason + " For a pickup, use Fill order above.";
+  }
   function selectedSaleOrder() { return ordersTracker?.selectedOrder() || null; }
   function validateSaleOrder(order,product,memberPurchase,seller,units) {
     if (!order) return "";
@@ -1945,6 +2003,7 @@
     $("[data-preview-gang-label]").textContent = memberPurchase ? "Gang share · 30%" : "Gang share · 15%";
     const boxes = lines.reduce(function (sum, line) { return sum + num(line.boxes); }, 0);
     $("[data-sale-boxes-total]").textContent = quantity(boxes, "box", "boxes") + " total";
+    showOrderImpact($("#saleForm"), "box", pendingSale || shortage ? 0 : boxes);
     $("[data-preview-gross]").textContent = preview ? money.format(preview.totals.gross / 100) : "Check stock and amounts";
     ["grower", "seller"].forEach(function (key) { $("[data-preview-" + key + "]").textContent = preview ? money.format(preview.totals[key] / 100) : "--"; });
     $("[data-preview-gang]").textContent = preview ? money.format((preview.totals.gang + preview.totals.supplyDeduction) / 100) : "--";
@@ -2511,10 +2570,14 @@
   rosinTracker = window.createRosinTracker({
     request, mutateWith, getState: () => state, esc, money, quantity, nowInput, toast, paymentReminder,
     onPendingChange: updateSaveAvailability,
-    getSelectedOrder: selectedSaleOrder, validateOrder: validateSaleOrder, onSaleSaved: record => { if (record.orderId) ordersTracker?.clearSelection(); },
+    showOrderImpact, getSelectedOrder: selectedSaleOrder, validateOrder: validateSaleOrder, onSaleSaved: record => { if (record.orderId) ordersTracker?.clearSelection(); },
     canWrite: () => Boolean(state.accessCode && !state.busy && snapshotConfirmed && state.capabilities?.rosin && !pendingSale)
   });
-  if (window.createOrdersTracker) ordersTracker = window.createOrdersTracker({getState:()=>state,canWrite:()=>Boolean(state.accessCode && !state.busy && snapshotConfirmed),request,mutateWith,startSale:startOrderSale,esc,toast});
+  if (window.createOrdersTracker) ordersTracker = window.createOrdersTracker({
+    getState: () => state, canWrite: () => Boolean(state.accessCode && !state.busy && snapshotConfirmed),
+    request, mutateWith, startSale: startOrderSale, stockPlan, esc, toast,
+    onUnlink: () => { updateSalePreview(); rosinTracker.render(); }
+  });
   addSaleLine();
   renderWaveDetails();
   setCurrentDate($("#growForm").date);

@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  window.createOrdersTracker = function ({ getState, canWrite, request, mutateWith, startSale, esc, toast }) {
+  window.createOrdersTracker = function ({ getState, canWrite, request, mutateWith, startSale, stockPlan, onUnlink, esc, toast }) {
     const panel = document.querySelector("[data-orders-panel]");
     const find = selector => panel.querySelector(selector);
     const form = find("[data-order-form]");
@@ -21,6 +21,28 @@
       return count.format(n) + " " + (product === "rosin" ? "rosin" : n === 1 ? "box" : "boxes");
     }
     function orders() { return getState().orders || []; }
+    const planViews = document.querySelectorAll("[data-stock-plan]");
+    function renderPlan(plan) {
+      for (const view of planViews) {
+        view.hidden = !plan?.demand;
+        if (view.hidden) { view.replaceChildren(); continue; }
+        view.classList.toggle("stock-deficit", plan.short);
+        view.innerHTML = '<div>Can make<strong>' + units(plan.capacity, "rosin") + '</strong></div>' +
+          '<div>On order<strong>' + units(plan.demand, "rosin") + '</strong></div>' +
+          '<div>After orders<strong>' + esc(plan.balanceText) + '</strong></div>' +
+          (plan.boxWarning ? '<p>' + esc(plan.boxWarning) + '</p>' : '');
+      }
+    }
+    function previewOrder() {
+      const preview = find("[data-order-preview]");
+      const quantity = Number(fields.quantity.value);
+      const valid = !pending && Number.isSafeInteger(quantity * 10) && quantity > 0 && Number.isInteger(quantity);
+      const plan = valid ? stockPlan(fields.product.value, quantity) : null;
+      preview.classList.toggle("stock-shortage", !!plan?.short);
+      preview.textContent = plan ? "Stock after this order would be " + plan.balanceText + ". " + plan.boxWarning :
+        pending ? "Check the previous save before entering another order." :
+        "Orders count toward demand. Log a sale when the order is picked up.";
+    }
     function selectedOrder() {
       if (!selectedId) return null;
       return orders().find(order => order.id === selectedId) || {id:selectedId,status:"missing"};
@@ -28,6 +50,7 @@
     function revealForm(show) {
       form.hidden = !show;
       addButton.setAttribute("aria-expanded", String(show));
+      if (show) previewOrder();
       if (show && !pending) fields.kind.focus();
     }
     function formControls() {
@@ -82,6 +105,7 @@
     function render() {
       const state = getState();
       panel.hidden = !state.accessCode || state.capabilities?.pendingOrders !== true;
+      renderPlan(panel.hidden ? null : stockPlan());
       if (panel.hidden) { if (home) home.textContent = "Rosin or boxes"; return; }
       const roster = JSON.stringify(state.members || []);
       if (lastRoster !== roster) {
@@ -97,12 +121,13 @@
       }
       addButton.disabled = !canWrite();
       formControls();
+      if (!form.hidden) previewOrder();
       const open = orders().filter(order => order.status === "open");
       // A box equals ten rosin; the largest remaining orders are easy to find.
       const size = order => order.remainingQuantity * (order.product === "box" ? 10 : 1);
       open.sort((a,b) => size(b) - size(a) || String(a.timestamp).localeCompare(String(b.timestamp)));
       const outstanding = ["rosin","box"].map(product => {
-        const n = open.reduce((sum,order) => sum + (order.product === product ? order.remainingQuantity : 0), 0);
+        const n = open.reduce((sum,order) => sum + (order.product === product ? Number(order.remainingQuantity) : 0), 0);
         return n ? units(n,product) : "";
       }).filter(Boolean).join(" + ");
       const openLabel = count.format(open.length) + (open.length === 1 ? " pending order" : " pending orders");
@@ -127,13 +152,15 @@
         : "This order is no longer open. Switch to a regular sale to continue.";
       find("[data-order-unlink]").disabled = !canWrite();
     }
-    function clearSelection() { selectedId = ""; render(); }
+    function clearSelection() { selectedId = ""; render(); onUnlink(); }
     function reset() {
       // An uncertain create is retryable after the same tab signs back in.
       pending = null; selectedId = ""; lastList = ""; lastRoster = ""; restored = false; showAll = false;
       form.reset(); revealForm(false); panel.hidden = true;
       if (home) home.textContent = "Rosin or boxes";
     }
+    fields.quantity.addEventListener("input", previewOrder);
+    fields.product.addEventListener("change", previewOrder);
     fields.kind.addEventListener("change", formControls);
     addButton.addEventListener("click", () => revealForm(form.hidden));
     find("[data-order-dismiss]").addEventListener("click", () => revealForm(false));

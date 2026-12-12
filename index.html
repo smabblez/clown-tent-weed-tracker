@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0a0d09">
   <meta name="description" content="The Clown Tent weed operation ledger for GTA roleplay grow intake, sales, inventory, and payouts.">
   <title>The Clown Tent - New Wave Operations</title>
-  <link rel="stylesheet" href="styles.css?v=20261209.1">
+  <link rel="stylesheet" href="styles.css?v=20261212.1">
 </head>
 <body class="tracker-locked">
   <a class="skip-link" href="#app-main">Skip to tracker</a>
@@ -78,6 +78,8 @@
       <div class="dashboard-grid">
         <article class="panel inventory-panel">
           <div class="panel-heading"><div><p class="eyebrow">LIVE STOCK</p><h2>Inventory</h2></div><button class="text-button" type="button" data-go="intake">Add stock</button></div>
+          <p class="stock-detail" data-inventory-balance hidden></p>
+          <div class="stock-plan" data-stock-plan hidden></div>
           <div id="inventoryTable"></div>
         </article>
         <article class="panel payout-panel">
@@ -167,6 +169,7 @@
           <div><h2 id="orders-heading">Pending orders</h2><p class="entry-hint" data-orders-summary aria-live="polite"></p></div>
           <div class="order-actions"><button type="button" class="text-button" data-action="refresh" aria-label="Refresh orders">Refresh</button><button class="button secondary" type="button" data-order-new aria-expanded="false" aria-controls="order-entry">Add order</button></div>
         </div>
+        <div class="stock-plan" data-stock-plan aria-live="polite" hidden></div>
         <form id="order-entry" class="tracker-form order-entry" data-order-form hidden>
           <div class="field-grid two">
             <label><span>Order for</span><select name="kind"><option value="customer">Customer</option><option value="member">Member</option></select></label>
@@ -178,7 +181,7 @@
             <label><span>Quantity ordered</span><input name="quantity" type="number" inputmode="numeric" min="1" step="1" required></label>
           </div>
           <label><span>Note (optional)</span><input name="notes" maxlength="200" placeholder="Pickup time or contact details"></label>
-          <p class="entry-hint">Stock and payouts update when a sale is logged.</p>
+          <p class="entry-hint" data-order-preview aria-live="polite">Orders count toward demand. Log a sale when the order is picked up.</p>
           <div class="order-actions"><button class="button primary" type="submit">Save order</button><button type="button" class="text-button" data-order-dismiss>Close</button></div>
           <p class="form-feedback" data-form-feedback role="status" hidden></p>
         </form>
@@ -197,6 +200,7 @@
           <div class="sale-rate"><p data-rosin-price-display aria-live="polite">$650 per rosin</p><details class="custom-price" data-rosin-price-details><summary>Change price</summary><label><span data-rosin-price-label>Price per rosin · minimum $400</span><input name="unitPrice" type="number" min="400" step="0.01" inputmode="decimal" value="650" required></label></details></div>
           <div class="sale-quantity-row"><label><span>Rosin sold</span><input name="quantity" type="number" min="1" step="1" inputmode="numeric" placeholder="0" required></label><button class="button secondary rosin-ten" type="button" data-rosin-ten>10 rosin</button></div>
           <p class="entry-hint rosin-stock-hint" data-rosin-sale-stock aria-live="polite"></p>
+          <p class="entry-hint stock-shortage" data-order-impact role="status" hidden></p>
           <section class="payout-preview entry-preview" aria-label="Estimated rosin payment"><p class="eyebrow">Amount to send</p><h2 data-rosin-gross aria-live="polite">$0</h2><details class="form-details split-details"><summary>Payout breakdown</summary><dl><dt>Growers · 70%</dt><dd data-rosin-grower>$0</dd><dt data-rosin-seller-label>Seller · 15%</dt><dd data-rosin-seller>$0</dd><dt data-rosin-gang-label>Gang share · 15%</dt><dd data-rosin-gang>$0</dd></dl><p class="entry-hint">Supply costs come from the gang share.</p></details></section>
           <p class="form-feedback" data-form-feedback role="status" tabindex="-1" hidden></p>
           <div class="sale-receipt" data-rosin-receipt tabindex="-1" aria-live="polite" hidden></div>
@@ -224,6 +228,7 @@
             <p class="sale-boxes-total" data-sale-boxes-total>0 boxes total</p>
           </div>
           <p class="entry-hint stock-shortage" data-box-shortage role="status" hidden></p>
+          <p class="entry-hint stock-shortage" data-order-impact role="status" hidden></p>
           <section class="payout-preview entry-preview" aria-label="Payment summary">
             <p class="eyebrow" data-preview-sale-label>Amount to send</p>
             <h2 data-preview-gross aria-live="polite">$0</h2>
@@ -359,8 +364,8 @@
   <div class="toast" role="status" aria-live="polite" data-toast></div>
   <script src="tracker-time.js?v=20261209.2"></script>
   <script src="config.js?v=20261121"></script>
-  <script src="orders.js?v=20261209.2"></script>
-  <script src="rosin.js?v=20261209.2"></script>
-  <script src="app.js?v=20261209.2"></script>
+  <script src="orders.js?v=20261212.1"></script>
+  <script src="rosin.js?v=20261212.1"></script>
+  <script src="app.js?v=20261212.1"></script>
 </body>
 </html>
